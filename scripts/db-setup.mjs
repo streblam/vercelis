@@ -14,7 +14,7 @@ url.searchParams.delete("supa");
 const sql = postgres(url.toString(), { prepare: false, max: 1, onnotice: () => {} });
 
 try {
-  for (const file of ["db/schema.sql", "db/seed.sql"]) {
+  for (const file of ["db/schema.sql", "db/seed.sql", "db/generate.sql"]) {
     const text = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
     await sql.unsafe(text).simple();
     console.log(`✓ ${file}`);
