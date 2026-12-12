@@ -2,133 +2,301 @@
 <!DOCTYPE html>
 <html lang="lv">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Next.js + Vercel Demo</title>
-  <style>
-    * { box-sizing: border-box; }
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Little Garden — Digital Lab</title>
 
-    body {
-      margin: 0;
-      font-family: Arial, sans-serif;
-      background: #080808;
-      color: #fff;
-      min-height: 100vh;
-      display: grid;
-      place-items: center;
-    }
+<style>
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Playfair+Display:ital,wght@1,500&display=swap');
 
-    main {
-      width: min(90%, 700px);
-      text-align: center;
-      padding: 50px 20px;
-    }
+* { box-sizing: border-box; }
 
-    .tag {
-      color: #aaa;
-      border: 1px solid #333;
-      border-radius: 30px;
-      padding: 9px 16px;
-      display: inline-block;
-      font-size: 13px;
-    }
+body {
+  margin: 0;
+  background: #e9edda;
+  color: #263b2c;
+  font-family: 'DM Sans', sans-serif;
+}
 
-    h1 {
-      font-size: clamp(42px, 8vw, 76px);
-      letter-spacing: -4px;
-      margin: 30px 0 15px;
-    }
+header {
+  padding: 28px 6%;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid #cbd2bd;
+}
 
-    h1 span { color: #888; }
+.logo {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -1px;
+}
 
-    p {
-      color: #999;
-      line-height: 1.7;
-    }
+.logo span { color: #87976d; }
 
-    .button {
-      display: inline-block;
-      margin-top: 25px;
-      padding: 15px 25px;
-      background: white;
-      color: black;
-      border-radius: 8px;
-      border: 0;
-      cursor: pointer;
-      font-size: 15px;
-    }
+header small {
+  letter-spacing: 2px;
+  font-size: 10px;
+}
 
-    .button:hover { background: #ccc; }
+main {
+  max-width: 1100px;
+  margin: auto;
+  padding: 75px 25px;
+}
 
-    .cards {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 12px;
-      margin-top: 65px;
-    }
+.intro {
+  max-width: 650px;
+  margin-bottom: 60px;
+}
 
-    .card {
-      border: 1px solid #292929;
-      border-radius: 12px;
-      padding: 24px 10px;
-      background: #111;
-    }
+.intro small {
+  text-transform: uppercase;
+  letter-spacing: 3px;
+  color: #82916f;
+}
 
-    .card h3 { font-size: 15px; }
-    .card small { color: #888; }
+h1 {
+  font-size: clamp(55px, 9vw, 105px);
+  line-height: .95;
+  letter-spacing: -7px;
+  font-weight: 500;
+  margin: 25px 0;
+}
 
-    #message {
-      margin-top: 20px;
-      color: #8ee6a0;
-      min-height: 24px;
-    }
+h1 em {
+  font-family: 'Playfair Display', serif;
+  font-weight: 500;
+  color: #82916f;
+}
 
-    @media (max-width: 500px) {
-      .cards { grid-template-columns: 1fr; }
-      h1 { letter-spacing: -2px; }
-    }
-  </style>
+.intro p {
+  max-width: 400px;
+  color: #71806d;
+  line-height: 1.8;
+}
+
+.garden {
+  background: #dce4cd;
+  border-radius: 20px;
+  padding: 30px;
+  min-height: 350px;
+}
+
+.garden-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 35px;
+}
+
+.garden-top small {
+  letter-spacing: 2px;
+  font-size: 10px;
+}
+
+.plants {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 15px;
+}
+
+.plant {
+  background: #edf0e3;
+  min-height: 175px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: .3s;
+}
+
+.plant:hover {
+  transform: translateY(-6px);
+  background: #f5f5ec;
+}
+
+.plant-icon {
+  font-size: 48px;
+  transition: .3s;
+}
+
+.plant small {
+  margin-top: 15px;
+  color: #849078;
+}
+
+.controls {
+  display: flex;
+  gap: 12px;
+  margin-top: 25px;
+  flex-wrap: wrap;
+}
+
+button {
+  background: #344c38;
+  color: white;
+  border: none;
+  padding: 14px 22px;
+  border-radius: 30px;
+  cursor: pointer;
+  font-family: inherit;
+  transition: .2s;
+}
+
+button:hover {
+  background: #607b54;
+  transform: translateY(-2px);
+}
+
+button.secondary {
+  background: transparent;
+  color: #344c38;
+  border: 1px solid #aebba2;
+}
+
+footer {
+  padding: 35px 6%;
+  display: flex;
+  justify-content: space-between;
+  color: #89957f;
+  font-size: 12px;
+}
+
+@media(max-width:600px) {
+  h1 { letter-spacing: -4px; }
+  .plants { grid-template-columns: repeat(2, 1fr); }
+  .garden { padding: 18px; }
+}
+</style>
 </head>
+
 <body>
 
-  <main>
-    <div class="tag">● LIVE DEMO — RUNNING LOCALLY</div>
+<header>
+  <div class="logo">little<span>garden.</span></div>
+  <small>INTERACTIVE EXPERIMENT № 001</small>
+</header>
 
-    <h1>Build.<br><span>Deploy. Scale.</span></h1>
+<main>
+
+  <section class="intro">
+    <small>Digital nature / 2026</small>
+
+    <h1>Grow your<br>
+    own <em>world.</em></h1>
 
     <p>
-      Next.js ļauj veidot modernas tīmekļa lietotnes.
-      Vercel ļauj tās publicēt internetā.
+      A tiny interactive garden.
+      Plant something, give it water
+      and watch it grow.
     </p>
+  </section>
 
-    <button class="button" onclick="deploy()">
-      Simulēt deploy →
-    </button>
+  <section class="garden">
 
-    <div id="message"></div>
-
-    <div class="cards">
-      <div class="card">
-        <h3>Next.js</h3>
-        <small>Framework</small>
+    <div class="garden-top">
+      <div>
+        <h2>Your garden</h2>
+        <small id="count">4 PLANTS</small>
       </div>
-      <div class="card">
-        <h3>GitHub</h3>
-        <small>Source code</small>
-      </div>
-      <div class="card">
-        <h3>Vercel</h3>
-        <small>Deployment</small>
-      </div>
+      <div>☀️ 24°C</div>
     </div>
-  </main>
 
-  <script>
-    function deploy() {
-      const message = document.getElementById("message");
-      message.textContent = "✓ Demo deployment successful!";
-    }
-  </script>
+    <div class="plants" id="plants">
+
+      <div class="plant" onclick="grow(this)">
+        <div class="plant-icon">🌱</div>
+        <small>Plant 01</small>
+      </div>
+
+      <div class="plant" onclick="grow(this)">
+        <div class="plant-icon">🌿</div>
+        <small>Plant 02</small>
+      </div>
+
+      <div class="plant" onclick="grow(this)">
+        <div class="plant-icon">🌵</div>
+        <small>Plant 03</small>
+      </div>
+
+      <div class="plant" onclick="grow(this)">
+        <div class="plant-icon">🍀</div>
+        <small>Plant 04</small>
+      </div>
+
+    </div>
+
+    <div class="controls">
+      <button onclick="addPlant()">+ Plant seed</button>
+      <button class="secondary" onclick="waterPlants()">💧 Water garden</button>
+    </div>
+
+    <p id="status">Your garden is waiting for you.</p>
+
+  </section>
+
+</main>
+
+<footer>
+  <span>LITTLE GARDEN © 2026</span>
+  <span>MADE WITH CURIOSITY.</span>
+</footer>
+
+<script>
+let plants = 4;
+
+function grow(element) {
+  const icon = element.querySelector('.plant-icon');
+
+  const stages = ['🌱', '🌿', '🪴', '🌳'];
+  let current = stages.indexOf(icon.textContent);
+
+  if (current === -1) current = 0;
+
+  icon.textContent = stages[Math.min(current + 1, 3)];
+
+  document.getElementById('status').textContent =
+    'Your plant is growing beautifully!';
+}
+
+function addPlant() {
+  const garden = document.getElementById('plants');
+
+  const plant = document.createElement('div');
+  plant.className = 'plant';
+  plant.onclick = function() { grow(this); };
+
+  plants++;
+
+  plant.innerHTML = `
+    <div class="plant-icon">🌱</div>
+    <small>Plant ${String(plants).padStart(2, '0')}</small>
+  `;
+
+  garden.appendChild(plant);
+
+  document.getElementById('count').textContent =
+    plants + ' PLANTS';
+
+  document.getElementById('status').textContent =
+    'A new seed has been planted!';
+}
+
+function waterPlants() {
+  document.querySelectorAll('.plant-icon').forEach(icon => {
+    icon.style.transform = 'scale(1.3)';
+    setTimeout(() => {
+      icon.style.transform = 'scale(1)';
+    }, 400);
+  });
+
+  document.getElementById('status').textContent =
+    '💧 Your entire garden has been watered!';
+}
+</script>
 
 </body>
 </html>
