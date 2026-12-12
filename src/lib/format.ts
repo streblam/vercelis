@@ -1,18 +1,15 @@
-import { airportTz } from "./airports";
+// Formatēšanas palīgi. Laiki vienmēr tiek rādīti konkrētās lidostas laika joslā (tz),
+// kas nāk no datubāzes tabulas airports.
 
-/** Laiks lidostas vietējā laika joslā, piem. "07:10". */
-export function formatTime(date: Date, airport: string): string {
-  return new Intl.DateTimeFormat("lv-LV", {
-    timeZone: airportTz(airport),
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date);
+/** Laiks, piem. "07:10". */
+export function formatTime(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat("lv-LV", { timeZone: tz, hour: "2-digit", minute: "2-digit" }).format(date);
 }
 
-/** Datums lidostas vietējā laika joslā, piem. "svētd., 13. dec.". */
-export function formatDay(date: Date, airport: string): string {
+/** Īsais datums, piem. "svētd., 13. dec.". */
+export function formatDay(date: Date, tz: string): string {
   return new Intl.DateTimeFormat("lv-LV", {
-    timeZone: airportTz(airport),
+    timeZone: tz,
     weekday: "short",
     day: "numeric",
     month: "short",
@@ -20,11 +17,8 @@ export function formatDay(date: Date, airport: string): string {
 }
 
 /** Garais datums, piem. "svētdiena, 2026. gada 13. decembris". */
-export function formatLongDay(date: Date, airport: string): string {
-  return new Intl.DateTimeFormat("lv-LV", {
-    timeZone: airportTz(airport),
-    dateStyle: "full",
-  }).format(date);
+export function formatLongDay(date: Date, tz: string): string {
+  return new Intl.DateTimeFormat("lv-LV", { timeZone: tz, dateStyle: "full" }).format(date);
 }
 
 /** Lidojuma ilgums, piem. "2 h 55 min". */
@@ -35,29 +29,41 @@ export function formatDuration(departs: Date, arrives: Date): string {
   return m === 0 ? `${h} h` : `${h} h ${m} min`;
 }
 
-/** Cik dienas vēlāk (vietējā laikā) lidmašīna ielido, piem. 1, ja ielido pēc pusnakts. */
-export function arrivalDayOffset(
-  departs: Date,
-  origin: string,
-  arrives: Date,
-  destination: string,
-): number {
-  const localDate = (d: Date, airport: string) =>
-    new Intl.DateTimeFormat("en-CA", { timeZone: airportTz(airport) }).format(d);
-  const a = Date.parse(localDate(departs, origin));
-  const b = Date.parse(localDate(arrives, destination));
-  return Math.round((b - a) / 86_400_000);
+/** Cik dienas vēlāk (vietējā laikā) lidmašīna ielido; 1, ja pēc pusnakts. */
+export function arrivalDayOffset(departs: Date, originTz: string, arrives: Date, destinationTz: string): number {
+  const localDate = (d: Date, tz: string) => new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
+  return Math.round((Date.parse(localDate(arrives, destinationTz)) - Date.parse(localDate(departs, originTz))) / 86_400_000);
 }
 
 export function formatPrice(eur: string | number): string {
+  const n = Number(eur);
   return new Intl.NumberFormat("lv-LV", {
     style: "currency",
     currency: "EUR",
-    maximumFractionDigits: 0,
-  }).format(Number(eur));
+    minimumFractionDigits: Number.isInteger(n) ? 0 : 2,
+    maximumFractionDigits: 2,
+  }).format(n);
 }
 
 /** Šodienas datums Rīgā formātā YYYY-MM-DD (date ievades laukam). */
 export function todayInRiga(): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Riga" }).format(new Date());
 }
+
+/** Paslēpj e-pasta daļu, piem. "j****@piemers.lv", jo rezervāciju var atvērt ikviens, kas zina kodu. */
+export function maskEmail(email: string): string {
+  const [local, domain] = email.split("@");
+  if (!domain) return email;
+  return `${local[0]}${"*".repeat(Math.max(local.length - 1, 3))}@${domain}`;
+}
+
+export const CLASS_LABEL = { economy: "Ekonomiskā", business: "Biznesa" } as const;
+
+export const FLIGHT_STATUS_LABEL = {
+  scheduled: "Pēc grafika",
+  delayed: "Kavējas",
+  cancelled: "Atcelts",
+} as const;
+
+export const WEEKDAYS = ["P", "O", "T", "C", "Pk", "S", "Sv"] as const;
+export const WEEKDAY_NAMES = ["pirmdiena", "otrdiena", "trešdiena", "ceturtdiena", "piektdiena", "sestdiena", "svētdiena"] as const;

@@ -1,104 +1,203 @@
 import "server-only";
 import { sql } from "./db";
-import { airportTz, type AirportCode } from "./airports";
+
+export type SeatClass = "economy" | "business";
+export type FlightStatus = "scheduled" | "delayed" | "cancelled";
+
+export type Airport = { code: string; name: string; city: string; country: string; tz: string };
 
 export type FlightSummary = {
   id: number;
   flight_no: string;
-  origin: string;
-  destination: string;
+  status: FlightStatus;
   departs_at: Date;
   arrives_at: Date;
-  price_eur: string;
+  origin: string;
+  origin_city: string;
+  origin_tz: string;
+  destination: string;
+  destination_city: string;
+  destination_tz: string;
+  aircraft_model: string;
+  aircraft_registration: string;
+  price_from: string | null;
   free_seats: number;
 };
 
-export type Seat = {
-  id: number;
+export type FlightDetails = FlightSummary & {
+  departed: boolean;
+  layout: string;
+  fares: { class: SeatClass; price_eur: string }[];
+};
+
+export type SeatInfo = {
   seat_no: string;
-  class: "economy" | "business";
+  row_no: number;
+  letter: string;
+  class: SeatClass;
   taken: boolean;
+};
+
+export type TimetableRow = {
+  schedule_id: number;
+  flight_no: string;
+  origin: string;
+  origin_city: string;
+  destination: string;
+  destination_city: string;
+  departure_local: string; // "07:10"
+  arrival_local: string; // "10:05"
+  arrival_next_day: boolean;
+  duration_minutes: number;
+  days_of_week: number[];
+  aircraft_model: string;
+  base_price_eur: string;
+  valid_from: Date;
+  valid_to: Date;
+};
+
+export type TicketInfo = {
+  ticket_no: string;
+  passenger_name: string;
+  seat_no: string;
+  class: SeatClass;
+  price_eur: string;
+  status: "active" | "cancelled";
 };
 
 export type BookingDetails = {
   code: string;
-  passenger_name: string;
-  passenger_email: string;
+  status: "confirmed" | "cancelled";
+  total_eur: string;
   created_at: Date;
-  seat_no: string;
-  seat_class: "economy" | "business";
-  flight_id: number;
-  flight_no: string;
-  origin: string;
-  destination: string;
-  departs_at: Date;
-  arrives_at: Date;
-  price_eur: string;
+  cancelled_at: Date | null;
+  user_name: string;
+  user_email: string;
+  payment_status: "paid" | "refunded" | null;
+  payment_method: string | null;
+  flight: FlightSummary & { departed: boolean };
+  tickets: TicketInfo[];
 };
 
-/** Nākotnes lidojumi; visi filtri nav obligāti. `date` ir YYYY-MM-DD izlidošanas lidostas laikā. */
+// Kopīgā daļa visiem lidojumu vaicājumiem: reiss, lidostas, lidmašīna, zemākā cena un brīvās vietas.
+// Funkcija (nevis konstante), jo katram vaicājumam vajag savu fragmenta eksemplāru.
+function flightSelect() {
+  return sql`
+    select f.id, r.flight_no, f.status, f.departs_at, f.arrives_at,
+           r.origin,      o.city as origin_city,      o.tz as origin_tz,
+           r.destination, d.city as destination_city, d.tz as destination_tz,
+           m.name as aircraft_model, a.registration as aircraft_registration,
+           (select min(x.price_eur) from fares x where x.flight_id = f.id) as price_from,
+           ((select count(*) from aircraft_seats s where s.model_id = m.id)
+            - (select count(*) from tickets t where t.flight_id = f.id and t.status = 'active'))::int as free_seats,
+           (f.departs_at <= now()) as departed,
+           m.layout
+      from flights f
+      join routes r          on r.id = f.route_id
+      join airports o        on o.code = r.origin
+      join airports d        on d.code = r.destination
+      join aircraft a        on a.id = f.aircraft_id
+      join aircraft_models m on m.id = a.model_id
+  `;
+}
+
+export async function getAirports(): Promise<Airport[]> {
+  return sql<Airport[]>`select code, name, city, country, tz from airports order by city`;
+}
+
+/** Nākotnes lidojumi; visi filtri nav obligāti. `date` ir YYYY-MM-DD izlidošanas lidostas vietējā laikā. */
 export async function searchFlights(filters: {
-  origin?: AirportCode;
-  destination?: AirportCode;
+  origin?: string;
+  destination?: string;
   date?: string;
   limit?: number;
 }): Promise<FlightSummary[]> {
   const { origin, destination, date, limit = 30 } = filters;
-  const tz = airportTz(origin ?? "RIX");
-
   return sql<FlightSummary[]>`
-    select f.id, f.flight_no, f.origin, f.destination, f.departs_at, f.arrives_at, f.price_eur,
-           (select count(*)
-              from seats s
-             where s.flight_id = f.id
-               and not exists (select 1 from bookings b where b.seat_id = s.id))::int as free_seats
-      from flights f
+    ${flightSelect()}
      where f.departs_at > now()
-       ${origin ? sql`and f.origin = ${origin}` : sql``}
-       ${destination ? sql`and f.destination = ${destination}` : sql``}
-       ${date ? sql`and (f.departs_at at time zone ${tz})::date = ${date}::date` : sql``}
+       ${origin ? sql`and r.origin = ${origin}` : sql``}
+       ${destination ? sql`and r.destination = ${destination}` : sql``}
+       ${date ? sql`and (f.departs_at at time zone o.tz)::date = ${date}::date` : sql``}
      order by f.departs_at
      limit ${limit}
   `;
 }
 
-export async function getFlight(id: number): Promise<(FlightSummary & { departed: boolean }) | null> {
-  const [flight] = await sql<(FlightSummary & { departed: boolean })[]>`
-    select f.id, f.flight_no, f.origin, f.destination, f.departs_at, f.arrives_at, f.price_eur,
-           (f.departs_at <= now()) as departed,
-           (select count(*)
-              from seats s
-             where s.flight_id = f.id
-               and not exists (select 1 from bookings b where b.seat_id = s.id))::int as free_seats
-      from flights f
-     where f.id = ${id}
+export async function getFlight(id: number): Promise<FlightDetails | null> {
+  const [flight] = await sql<Omit<FlightDetails, "fares">[]>`${flightSelect()} where f.id = ${id}`;
+  if (!flight) return null;
+  const fares = await sql<FlightDetails["fares"]>`
+    select class, price_eur from fares where flight_id = ${id} order by price_eur
   `;
-  return flight ?? null;
+  return { ...flight, fares: [...fares] };
 }
 
-/** Visas lidojuma sēdvietas, sakārtotas pa rindām (1A, 1B, … 20F). */
-export async function getSeats(flightId: number): Promise<Seat[]> {
-  const seats = await sql<Seat[]>`
-    select s.id, s.seat_no, s.class, (b.id is not null) as taken
-      from seats s
-      left join bookings b on b.seat_id = s.id
-     where s.flight_id = ${flightId}
+/** Lidmašīnas sēdvietas ar atzīmi, vai tās jau ir aizņemtas ar aktīvu biļeti. */
+export async function getSeatMap(flightId: number): Promise<SeatInfo[]> {
+  const seats = await sql<SeatInfo[]>`
+    select s.seat_no, s.row_no, s.letter, s.class,
+           exists (select 1 from tickets t
+                    where t.flight_id = f.id and t.seat_no = s.seat_no and t.status = 'active') as taken
+      from flights f
+      join aircraft a       on a.id = f.aircraft_id
+      join aircraft_seats s on s.model_id = a.model_id
+     where f.id = ${flightId}
+     order by s.row_no, s.letter
   `;
-  const row = (s: Seat) => parseInt(s.seat_no, 10);
-  const letter = (s: Seat) => s.seat_no.replace(/^\d+/, "");
-  return [...seats].sort((a, b) => row(a) - row(b) || letter(a).localeCompare(letter(b)));
+  return [...seats];
+}
+
+export async function getTimetable(): Promise<TimetableRow[]> {
+  const rows = await sql<TimetableRow[]>`
+    select s.id as schedule_id, r.flight_no,
+           r.origin, o.city as origin_city, r.destination, d.city as destination_city,
+           to_char(s.departure_time, 'HH24:MI') as departure_local,
+           to_char(arr, 'HH24:MI') as arrival_local,
+           (arr::date > current_date) as arrival_next_day,
+           (extract(epoch from r.duration) / 60)::int as duration_minutes,
+           s.days_of_week, m.name as aircraft_model, r.base_price_eur,
+           s.valid_from, s.valid_to
+      from schedules s
+      join routes r          on r.id = s.route_id
+      join airports o        on o.code = r.origin
+      join airports d        on d.code = r.destination
+      join aircraft a        on a.id = s.aircraft_id
+      join aircraft_models m on m.id = a.model_id
+     cross join lateral (
+       select (((current_date + s.departure_time) at time zone o.tz) + r.duration) at time zone d.tz as arr
+     ) t
+     order by r.flight_no, s.departure_time
+  `;
+  return [...rows];
 }
 
 export async function getBooking(code: string): Promise<BookingDetails | null> {
-  const [booking] = await sql<BookingDetails[]>`
-    select b.code, b.passenger_name, b.passenger_email, b.created_at,
-           s.seat_no, s.class as seat_class,
-           f.id as flight_id, f.flight_no, f.origin, f.destination,
-           f.departs_at, f.arrives_at, f.price_eur
+  const [b] = await sql<(Omit<BookingDetails, "flight" | "tickets"> & { flight_id: number })[]>`
+    select b.code, b.status, b.total_eur, b.created_at, b.cancelled_at,
+           u.name as user_name, u.email as user_email,
+           p.status as payment_status, p.method as payment_method,
+           (select t.flight_id from tickets t where t.booking_id = b.id limit 1) as flight_id
       from bookings b
-      join seats s   on s.id = b.seat_id
-      join flights f on f.id = s.flight_id
+      join users u on u.id = b.user_id
+      left join lateral (
+        select status, method from payments where booking_id = b.id order by created_at desc limit 1
+      ) p on true
      where b.code = ${code.toUpperCase()}
   `;
-  return booking ?? null;
+  if (!b) return null;
+
+  const [flight] = await sql<(FlightSummary & { departed: boolean })[]>`
+    ${flightSelect()} where f.id = ${b.flight_id}
+  `;
+  const tickets = await sql<TicketInfo[]>`
+    select t.ticket_no, t.passenger_name, t.seat_no, t.class, t.price_eur, t.status
+      from tickets t
+      join bookings bk on bk.id = t.booking_id
+     where bk.code = ${b.code}
+     order by t.id
+  `;
+  const { flight_id: _flightId, ...booking } = b;
+  void _flightId;
+  return { ...booking, flight, tickets: [...tickets] };
 }

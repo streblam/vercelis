@@ -1,136 +1,164 @@
 "use client";
 
 import { useActionState, useState } from "react";
-import type { Seat } from "@/lib/flights";
-import { bookSeat, type BookingState } from "./actions";
+import type { SeatClass, SeatInfo } from "@/lib/flights";
+import { CLASS_LABEL, formatPrice } from "@/lib/format";
+import { MAX_SEATS_PER_BOOKING } from "@/lib/booking-rules";
+import { bookSeats, type BookingState } from "./actions";
 
-const LETTERS = ["A", "B", "C", "D", "E", "F"] as const;
+type Props = {
+  flightId: number;
+  layout: string; // piem. "ABC-DEF"; "-" ir eja
+  seats: SeatInfo[];
+  fares: Partial<Record<SeatClass, string>>;
+};
 
-export function SeatPicker({ flightId, seats }: { flightId: number; seats: Seat[] }) {
-  const [state, formAction, pending] = useActionState<BookingState, FormData>(
-    bookSeat.bind(null, flightId),
-    {},
-  );
-  const [selectedId, setSelectedId] = useState<number | null>(null);
+const field =
+  "mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-base focus:border-sky-600 focus:outline-2 focus:outline-sky-600/30 aria-invalid:border-red-600";
 
-  // Ja serveris pateica, ka vietu kāds paspēja aizņemt, to rādām kā aizņemtu un noņemam izvēli.
-  const takenNow = state.takenSeatId;
-  const isTaken = (s: Seat) => s.taken || s.id === takenNow;
-  const selected = seats.find((s) => s.id === selectedId && !isTaken(s)) ?? null;
+export function SeatPicker({ flightId, layout, seats, fares }: Props) {
+  const [state, formAction, pending] = useActionState<BookingState, FormData>(bookSeats.bind(null, flightId), {});
+  const [picked, setPicked] = useState<string[]>([]);
+  const [limitHit, setLimitHit] = useState(false);
 
+  const takenNow = new Set(state.takenSeats ?? []);
+  const isTaken = (s: SeatInfo) => s.taken || takenNow.has(s.seat_no);
   const bySeatNo = new Map(seats.map((s) => [s.seat_no, s]));
-  const rows = [...new Set(seats.map((s) => parseInt(s.seat_no, 10)))].sort((a, b) => a - b);
+  const selected = picked.map((no) => bySeatNo.get(no)).filter((s): s is SeatInfo => !!s && !isTaken(s));
+  const total = selected.reduce((sum, s) => sum + Number(fares[s.class] ?? 0), 0);
 
-  const field =
-    "mt-1 block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-base focus:border-sky-600 focus:outline-2 focus:outline-sky-600/30 aria-invalid:border-red-600";
+  function toggle(seatNo: string) {
+    if (picked.includes(seatNo)) {
+      setPicked(picked.filter((s) => s !== seatNo));
+      setLimitHit(false);
+    } else if (selected.length >= MAX_SEATS_PER_BOOKING) {
+      setLimitHit(true);
+    } else {
+      setPicked([...picked, seatNo]);
+    }
+  }
+
+  // Režģa kolonnas no izkārtojuma: rindas numurs + burti, eja kā šaura tukša kolonna.
+  const columns = layout.split("");
+  const gridTemplateColumns = ["1.5rem", ...columns.map((c) => (c === "-" ? "1.25rem" : "2.25rem"))].join(" ");
+  const rows = [...new Set(seats.map((s) => s.row_no))];
 
   return (
     <div className="grid gap-8 md:grid-cols-[auto_1fr] md:items-start">
-      {/* Sēdvietu karte */}
+      {/* ── Sēdvietu karte ── */}
       <section aria-labelledby="seatmap-title" className="rounded-xl border border-zinc-200 bg-white p-4 sm:p-5">
-        <h2 id="seatmap-title" className="mb-3 font-semibold">
-          Izvēlies sēdvietu
-        </h2>
-        <Legend />
-        <div className="mt-4 grid grid-cols-[1.5rem_repeat(3,2.25rem)_1.25rem_repeat(3,2.25rem)] gap-1.5 justify-center">
+        <h2 id="seatmap-title" className="font-semibold">Izvēlies sēdvietas</h2>
+        <p className="mt-1 mb-3 text-xs text-zinc-500">Līdz {MAX_SEATS_PER_BOOKING} vietām vienā rezervācijā.</p>
+        <Legend hasBusiness={seats.some((s) => s.class === "business")} />
+        <div className="mt-4 grid justify-center gap-1.5" style={{ gridTemplateColumns }}>
           <span />
-          {LETTERS.slice(0, 3).map((l) => (
-            <span key={l} className="text-center text-xs text-zinc-500">{l}</span>
+          {columns.map((c, i) => (
+            <span key={i} className="text-center text-xs text-zinc-500">{c === "-" ? "" : c}</span>
           ))}
-          <span />
-          {LETTERS.slice(3).map((l) => (
-            <span key={l} className="text-center text-xs text-zinc-500">{l}</span>
-          ))}
-
           {rows.map((row) => (
-            <Row key={row}>
+            <div key={row} className="contents">
               <span className="self-center text-right text-xs tabular-nums text-zinc-500">{row}</span>
-              {LETTERS.map((letter, i) => {
-                const seat = bySeatNo.get(`${row}${letter}`);
+              {columns.map((c, i) => {
+                if (c === "-") return <span key={i} aria-hidden />;
+                const seat = bySeatNo.get(`${row}${c}`);
                 return (
-                  <SeatCell key={letter} aisleBefore={i === 3}>
+                  <div key={i} className="size-9">
                     {seat && (
                       <SeatButton
                         seat={seat}
                         taken={isTaken(seat)}
-                        selected={selected?.id === seat.id}
-                        onSelect={() => setSelectedId(seat.id)}
+                        selected={picked.includes(seat.seat_no) && !isTaken(seat)}
+                        onToggle={() => toggle(seat.seat_no)}
                       />
                     )}
-                  </SeatCell>
+                  </div>
                 );
               })}
-            </Row>
+            </div>
           ))}
         </div>
       </section>
 
-      {/* Pasažiera dati */}
-      <section aria-labelledby="passenger-title" className="rounded-xl border border-zinc-200 bg-white p-5 md:sticky md:top-6">
-        <h2 id="passenger-title" className="font-semibold">
-          Pasažiera dati
-        </h2>
+      {/* ── Rezervācijas forma ── */}
+      <section aria-labelledby="booking-title" className="rounded-xl border border-zinc-200 bg-white p-5 md:sticky md:top-6">
+        <h2 id="booking-title" className="font-semibold">Rezervācija</h2>
         <p className="mt-1 text-sm text-zinc-600" aria-live="polite">
-          {selected
-            ? `Izvēlētā vieta: ${selected.seat_no} (${selected.class === "business" ? "biznesa klase" : "ekonomiskā klase"})`
-            : "Vispirms izvēlies brīvu vietu kartē."}
+          {selected.length === 0
+            ? "Vispirms izvēlies brīvu vietu kartē."
+            : `Izvēlētas vietas: ${selected.map((s) => s.seat_no).join(", ")}`}
         </p>
+        {limitHit && (
+          <p className="mt-1 text-sm text-amber-800" role="status">
+            Vienā rezervācijā var būt līdz {MAX_SEATS_PER_BOOKING} vietām.
+          </p>
+        )}
 
-        <form action={formAction} className="mt-5 space-y-4">
-          <input type="hidden" name="seat_id" value={selected?.id ?? ""} />
+        <form action={formAction} className="mt-5 space-y-5">
+          {/* Pasažieri: viens katrai izvēlētajai vietai */}
+          {selected.length > 0 && (
+            <fieldset className="space-y-3">
+              <legend className="mb-2 text-sm font-semibold text-zinc-800">Pasažieri</legend>
+              {selected.map((s, i) => {
+                const err = state.fieldErrors?.passengers?.[s.seat_no];
+                const id = `passenger-${s.seat_no}`;
+                return (
+                  <div key={s.seat_no}>
+                    <input type="hidden" name="seat_no" value={s.seat_no} />
+                    <label htmlFor={id} className="flex justify-between text-sm font-medium text-zinc-700">
+                      <span>
+                        {i + 1}. pasažieris · vieta {s.seat_no}
+                      </span>
+                      <span className="font-normal text-zinc-500">
+                        {CLASS_LABEL[s.class]} · {formatPrice(fares[s.class] ?? 0)}
+                      </span>
+                    </label>
+                    <input
+                      id={id}
+                      name="passenger_name"
+                      required
+                      maxLength={100}
+                      placeholder="Vārds Uzvārds kā pasē"
+                      defaultValue={state.values?.passengers[s.seat_no]}
+                      aria-invalid={Boolean(err)}
+                      aria-describedby={err ? `${id}-error` : undefined}
+                      className={field}
+                    />
+                    {err && <p id={`${id}-error`} className="mt-1 text-sm text-red-700">{err}</p>}
+                  </div>
+                );
+              })}
+            </fieldset>
+          )}
 
-          <div>
-            <label htmlFor="name" className="text-sm font-medium text-zinc-700">
-              Vārds un uzvārds
-            </label>
-            <input
-              id="name"
-              name="name"
-              autoComplete="name"
-              required
-              maxLength={100}
-              defaultValue={state.values?.name}
-              aria-invalid={Boolean(state.fieldErrors?.name)}
-              aria-describedby={state.fieldErrors?.name ? "name-error" : undefined}
-              className={field}
-            />
-            {state.fieldErrors?.name && (
-              <p id="name-error" className="mt-1 text-sm text-red-700">{state.fieldErrors.name}</p>
-            )}
-          </div>
+          <fieldset className="space-y-3">
+            <legend className="mb-2 text-sm font-semibold text-zinc-800">Kontaktinformācija</legend>
+            <TextField name="name" label="Vārds un uzvārds" autoComplete="name" required defaultValue={state.values?.name} error={state.fieldErrors?.name} />
+            <TextField name="email" label="E-pasts" type="email" autoComplete="email" required defaultValue={state.values?.email} error={state.fieldErrors?.email} />
+            <TextField name="phone" label="Tālrunis (nav obligāts)" type="tel" autoComplete="tel" defaultValue={state.values?.phone} error={state.fieldErrors?.phone} />
+          </fieldset>
 
-          <div>
-            <label htmlFor="email" className="text-sm font-medium text-zinc-700">
-              E-pasts
-            </label>
-            <input
-              id="email"
-              name="email"
-              type="email"
-              autoComplete="email"
-              required
-              defaultValue={state.values?.email}
-              aria-invalid={Boolean(state.fieldErrors?.email)}
-              aria-describedby={state.fieldErrors?.email ? "email-error" : undefined}
-              className={field}
-            />
-            {state.fieldErrors?.email && (
-              <p id="email-error" className="mt-1 text-sm text-red-700">{state.fieldErrors.email}</p>
-            )}
-          </div>
-
-          {(state.error || state.fieldErrors?.seat) && (
+          {(state.error || state.fieldErrors?.seats) && (
             <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">
-              {state.error ?? state.fieldErrors?.seat}
+              {state.error ?? state.fieldErrors?.seats}
             </p>
           )}
 
+          <div className="flex items-baseline justify-between border-t border-zinc-200 pt-4">
+            <span className="text-sm text-zinc-600">Kopā</span>
+            <span className="text-xl font-semibold tabular-nums">{formatPrice(total)}</span>
+          </div>
+          <p className="-mt-3 text-xs text-zinc-500">Maksājums ir simulēts: karte netiek prasīta.</p>
+
           <button
             type="submit"
-            disabled={!selected || pending}
+            disabled={selected.length === 0 || pending}
             className="w-full rounded-lg bg-zinc-900 px-5 py-2.5 font-medium text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 disabled:cursor-not-allowed disabled:bg-zinc-300"
           >
-            {pending ? "Rezervē…" : selected ? `Rezervēt vietu ${selected.seat_no}` : "Rezervēt vietu"}
+            {pending
+              ? "Rezervē…"
+              : selected.length === 0
+                ? "Rezervēt"
+                : `Rezervēt ${selected.length} ${selected.length === 1 ? "vietu" : "vietas"} un apmaksāt`}
           </button>
         </form>
       </section>
@@ -138,33 +166,30 @@ export function SeatPicker({ flightId, seats }: { flightId: number; seats: Seat[
   );
 }
 
-function Row({ children }: { children: React.ReactNode }) {
-  return <div className="contents">{children}</div>;
-}
-
-function SeatCell({ aisleBefore, children }: { aisleBefore: boolean; children: React.ReactNode }) {
+function TextField({
+  name,
+  label,
+  error,
+  ...input
+}: { name: string; label: string; error?: string } & React.InputHTMLAttributes<HTMLInputElement>) {
   return (
-    <>
-      {aisleBefore && <span aria-hidden />}
-      <div className="size-9">{children}</div>
-    </>
+    <div>
+      <label htmlFor={name} className="text-sm font-medium text-zinc-700">{label}</label>
+      <input
+        id={name}
+        name={name}
+        {...input}
+        aria-invalid={Boolean(error)}
+        aria-describedby={error ? `${name}-error` : undefined}
+        className={field}
+      />
+      {error && <p id={`${name}-error`} className="mt-1 text-sm text-red-700">{error}</p>}
+    </div>
   );
 }
 
-function SeatButton({
-  seat,
-  taken,
-  selected,
-  onSelect,
-}: {
-  seat: Seat;
-  taken: boolean;
-  selected: boolean;
-  onSelect: () => void;
-}) {
+function SeatButton({ seat, taken, selected, onToggle }: { seat: SeatInfo; taken: boolean; selected: boolean; onToggle: () => void }) {
   const business = seat.class === "business";
-  const base =
-    "size-9 rounded-md border text-[0.6875rem] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600";
   const look = taken
     ? "cursor-not-allowed border-zinc-200 bg-zinc-200 text-zinc-400 line-through"
     : selected
@@ -172,22 +197,21 @@ function SeatButton({
       : business
         ? "border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-500"
         : "border-zinc-300 bg-white text-zinc-700 hover:border-zinc-500";
-
   return (
     <button
       type="button"
       disabled={taken}
       aria-pressed={selected}
-      aria-label={`Vieta ${seat.seat_no}, ${business ? "biznesa klase" : "ekonomiskā klase"}, ${taken ? "aizņemta" : "brīva"}`}
-      onClick={onSelect}
-      className={`${base} ${look}`}
+      aria-label={`Vieta ${seat.seat_no}, ${CLASS_LABEL[seat.class].toLowerCase()} klase, ${taken ? "aizņemta" : "brīva"}`}
+      onClick={onToggle}
+      className={`size-9 rounded-md border text-[0.6875rem] font-medium tabular-nums transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${look}`}
     >
       {seat.seat_no}
     </button>
   );
 }
 
-function Legend() {
+function Legend({ hasBusiness }: { hasBusiness: boolean }) {
   const item = (cls: string, label: string) => (
     <li className="flex items-center gap-1.5">
       <span aria-hidden className={`inline-block size-3.5 rounded border ${cls}`} />
@@ -197,7 +221,7 @@ function Legend() {
   return (
     <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-zinc-600">
       {item("border-zinc-300 bg-white", "Brīva")}
-      {item("border-amber-300 bg-amber-50", "Biznesa klase")}
+      {hasBusiness && item("border-amber-300 bg-amber-50", "Biznesa klase")}
       {item("border-sky-700 bg-sky-700", "Izvēlēta")}
       {item("border-zinc-200 bg-zinc-200", "Aizņemta")}
     </ul>
