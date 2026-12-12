@@ -2,38 +2,41 @@
 // no kuru koordinātām tiek aprēķināts attālums → lidojuma ilgums, lidmašīnas tips un bāzes cena.
 // Galamērķi ir tipiski Rīgas lidostas galamērķi; izlidošanas laiki un dienas ir ģenerēti.
 // Atpakaļreiss izlido no galamērķa ~50 min pēc ielidošanas (vietējā laikā).
+// Papildus Rīgas reisiem: tiešie reisi starp tuvākajām pilsētām (katrai līdz 4 savienojumiem, 300–2500 km).
 
 export const HUB = { code: "RIX", city: "Rīga", tz: "Europe/Riga" };
 
-// Galamērķi: IATA, pilsēta latviski, laika josla, reisi nedēļā (14 = divreiz dienā).
+// Galamērķi: IATA, pilsēta latviski, laika josla, reisi nedēļā (14 = divreiz dienā),
+// izlidošanas laiki no Rīgas. Laiki izvēlēti tā, lai Rīgā sanāktu pārsēšanās (45 min–8 h) starp
+// pēc iespējas vairāk pilsētām: atgriešanās reisi ielido pirms nākamā izlidošanas "viļņa".
 export const DESTINATIONS = [
-  ["AMS", "Amsterdama", "Europe/Amsterdam", 14],
-  ["ARN", "Stokholma", "Europe/Stockholm", 14],
-  ["ATH", "Atēnas", "Europe/Athens", 3],
-  ["BCN", "Barselona", "Europe/Madrid", 3],
-  ["BER", "Berlīne", "Europe/Berlin", 7],
-  ["BRU", "Brisele", "Europe/Brussels", 7],
-  ["CDG", "Parīze", "Europe/Paris", 7],
-  ["CPH", "Kopenhāgena", "Europe/Copenhagen", 14],
-  ["DUB", "Dublina", "Europe/Dublin", 4],
-  ["DXB", "Dubaija", "Asia/Dubai", 3],
-  ["EVN", "Erevāna", "Asia/Yerevan", 2],
-  ["FCO", "Roma", "Europe/Rome", 4],
-  ["FRA", "Frankfurte", "Europe/Berlin", 7],
-  ["HEL", "Helsinki", "Europe/Helsinki", 14],
-  ["LGW", "Londona", "Europe/London", 14],
-  ["LIS", "Lisabona", "Europe/Lisbon", 2],
-  ["MUC", "Minhene", "Europe/Berlin", 7],
-  ["MXP", "Milāna", "Europe/Rome", 3],
-  ["OSL", "Oslo", "Europe/Oslo", 7],
-  ["PRG", "Prāga", "Europe/Prague", 4],
-  ["TBS", "Tbilisi", "Asia/Tbilisi", 4],
-  ["TLL", "Tallina", "Europe/Tallinn", 14],
-  ["TLV", "Telaviva", "Asia/Jerusalem", 3],
-  ["VIE", "Vīne", "Europe/Vienna", 7],
-  ["VNO", "Viļņa", "Europe/Vilnius", 14],
-  ["WAW", "Varšava", "Europe/Warsaw", 7],
-  ["ZRH", "Cīrihe", "Europe/Zurich", 5],
+  ["AMS", "Amsterdama", "Europe/Amsterdam", 14, ["10:45", "21:15"]],
+  ["ARN", "Stokholma", "Europe/Stockholm", 14, ["05:45", "18:45"]],
+  ["ATH", "Atēnas", "Europe/Athens", 3, ["21:15"]],
+  ["BCN", "Barselona", "Europe/Madrid", 3, ["05:45"]],
+  ["BER", "Berlīne", "Europe/Berlin", 7, ["09:45"]],
+  ["BRU", "Brisele", "Europe/Brussels", 7, ["10:45"]],
+  ["CDG", "Parīze", "Europe/Paris", 7, ["10:45"]],
+  ["CPH", "Kopenhāgena", "Europe/Copenhagen", 14, ["05:45", "18:30"]],
+  ["DUB", "Dublina", "Europe/Dublin", 4, ["21:30"]],
+  ["DXB", "Dubaija", "Asia/Dubai", 3, ["15:30"]],
+  ["EVN", "Erevāna", "Asia/Yerevan", 2, ["20:30"]],
+  ["FCO", "Roma", "Europe/Rome", 4, ["10:45"]],
+  ["FRA", "Frankfurte", "Europe/Berlin", 7, ["10:45"]],
+  ["HEL", "Helsinki", "Europe/Helsinki", 14, ["05:45", "18:45"]],
+  ["LGW", "Londona", "Europe/London", 14, ["10:45", "21:30"]],
+  ["LIS", "Lisabona", "Europe/Lisbon", 2, ["18:30"]],
+  ["MUC", "Minhene", "Europe/Berlin", 7, ["10:45"]],
+  ["MXP", "Milāna", "Europe/Rome", 3, ["10:45"]],
+  ["OSL", "Oslo", "Europe/Oslo", 7, ["05:45"]],
+  ["PRG", "Prāga", "Europe/Prague", 4, ["09:45"]],
+  ["TBS", "Tbilisi", "Asia/Tbilisi", 4, ["20:45"]],
+  ["TLL", "Tallina", "Europe/Tallinn", 14, ["05:45", "19:00"]],
+  ["TLV", "Telaviva", "Asia/Jerusalem", 3, ["19:15"]],
+  ["VIE", "Vīne", "Europe/Vienna", 7, ["10:45"]],
+  ["VNO", "Viļņa", "Europe/Vilnius", 14, ["06:15", "19:15"]],
+  ["WAW", "Varšava", "Europe/Warsaw", 7, ["10:45"]],
+  ["ZRH", "Cīrihe", "Europe/Zurich", 5, ["10:45"]],
 ];
 
 // Kurās nedēļas dienās lido (1 = pirmdiena), pēc reisu skaita nedēļā.
@@ -152,7 +155,7 @@ export function buildNetwork(airportRows) {
   ref.setUTCDate(ref.getUTCDate() + ((3 - ref.getUTCDay() + 7) % 7 || 7));
   const refDate = ref.toISOString().slice(0, 10);
 
-  DESTINATIONS.forEach(([code, city, tz, perWeek], i) => {
+  DESTINATIONS.forEach(([code, city, tz, perWeek, times], i) => {
     const dest = toAirport(code, city, tz);
     airports.push(dest);
     const km = distanceKm(hub, dest);
@@ -166,12 +169,9 @@ export function buildNetwork(airportRows) {
       { flight_no: `VL${102 + i * 2}`, origin: code, destination: hub.code, duration: minutes, base_price: price, source_ref: sourceRef },
     );
 
-    // Izlidošanas no Rīgas: rīta vilnis 06:00–09:45, divreiz dienā vēl vakara vilnis 16:30–19:00.
-    const waves = perWeek >= 14 ? [6 * 60 + (i * 15) % 240, 16 * 60 + 30 + (i * 10) % 150] : [6 * 60 + (i * 15) % 240];
     const days = DAYS_BY_FREQUENCY[Math.min(perWeek, 7)];
 
-    for (const wave of waves) {
-      const outTime = hhmm(wave);
+    for (const outTime of times) {
       schedules.push({ origin: hub.code, destination: code, time: outTime, days, aircraft: model });
 
       // Atpakaļ: ielidošana galamērķī + 50 min apgrozījums, galamērķa vietējā laikā.
@@ -183,8 +183,52 @@ export function buildNetwork(airportRows) {
     }
   });
 
+  // ── Tiešie reisi starp galamērķiem: katra pilsēta ar tuvākajām (300–2500 km), 2–3 reisi nedēļā ──
+  const others = airports.filter((a) => a.code !== hub.code);
+  const pairs = new Map();
+  for (const a of others) {
+    others
+      .filter((b) => b.code !== a.code)
+      .map((b) => ({ b, km: distanceKm(a, b) }))
+      .filter(({ km }) => km >= MIN_DIRECT_KM && km <= MAX_DIRECT_KM)
+      .sort((x, y) => x.km - y.km)
+      .slice(0, DIRECT_PER_CITY)
+      .forEach(({ b, km }) => {
+        const [x, y] = [a, b].sort((p, q) => p.code.localeCompare(q.code));
+        pairs.set(`${x.code}-${y.code}`, { x, y, km });
+      });
+  }
+
+  [...pairs.values()]
+    .sort((p, q) => `${p.x.code}${p.y.code}`.localeCompare(`${q.x.code}${q.y.code}`))
+    .forEach(({ x, y, km }, j) => {
+      const minutes = blockMinutes(km);
+      const model = modelFor(km);
+      const price = basePrice(km);
+      const sourceRef = `OurAirports: ${x.name} – ${y.name}, ${Math.round(km)} km`;
+      routes.push(
+        { flight_no: `VL${301 + j * 2}`, origin: x.code, destination: y.code, duration: minutes, base_price: price, source_ref: sourceRef },
+        { flight_no: `VL${302 + j * 2}`, origin: y.code, destination: x.code, duration: minutes, base_price: price, source_ref: sourceRef },
+      );
+
+      // Dienas un laiki izkliedēti, lai ne visi reisi lido vienā dienā un stundā.
+      const base = DAYS_BY_FREQUENCY[km > 1800 ? 2 : 3];
+      const days = base.map((d) => ((d - 1 + j) % 7) + 1);
+      const outTime = hhmm(7 * 60 + ((j * 47) % 660));
+      schedules.push({ origin: x.code, destination: y.code, time: outTime, days, aircraft: model });
+
+      const departUtc = zonedToUtc(refDate, outTime, x.tz);
+      const back = utcToZoned(departUtc + (minutes + 50) * 60_000, y.tz);
+      const dayShift = Math.round((Date.parse(back.date) - Date.parse(refDate)) / 86_400_000);
+      schedules.push({ origin: y.code, destination: x.code, time: back.time, days: days.map((d) => ((d - 1 + dayShift) % 7) + 1), aircraft: model });
+    });
+
   return { airports, routes, schedules, models: Object.values(MODELS) };
 }
+
+const MIN_DIRECT_KM = 300;
+const MAX_DIRECT_KM = 2500;
+const DIRECT_PER_CITY = 4;
 
 /** Pilna OurAirports sinhronizācija: lejupielāde → tīkls. */
 export async function loadOurAirports({ csv } = {}) {

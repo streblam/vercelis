@@ -3,14 +3,15 @@
 import { randomInt } from "node:crypto";
 import { redirect } from "next/navigation";
 import { sql } from "@/lib/db";
-import { MAX_SEATS_PER_BOOKING } from "@/lib/booking-rules";
+import { MAX_CONNECTION_MINUTES, MAX_SEATS_PER_BOOKING, MIN_CONNECTION_MINUTES } from "@/lib/booking-rules";
 
 export type BookingState = {
   error?: string;
-  fieldErrors?: { name?: string; email?: string; phone?: string; seats?: string; passengers?: Record<string, string> };
+  /** passengers: kļūda pēc pasažiera kārtas numura (0, 1, …). */
+  fieldErrors?: { name?: string; email?: string; phone?: string; seats?: string; passengers?: Record<number, string> };
   /** Vietas, kuras kāds cits paspēja rezervēt pirmais. */
-  takenSeats?: string[];
-  values?: { name: string; email: string; phone: string; passengers: Record<string, string> };
+  takenSeats?: { flightId: number; seat: string }[];
+  values?: { name: string; email: string; phone: string; passengers: string[] };
 };
 
 // Bez līdzīgām zīmēm (0/O, 1/I), lai kodu ir viegli nolasīt un ievadīt.
@@ -34,53 +35,79 @@ type PgError = { code?: string; constraint_name?: string; detail?: string };
 /** Kļūda, kuru drīkst parādīt lietotājam (nevis tehniska datubāzes kļūda). */
 class BookingError extends Error {}
 
-export async function bookSeats(flightId: number, _prev: BookingState, formData: FormData): Promise<BookingState> {
+/**
+ * Rezervē vietas vienā vai vairākos lidojumos (savienojums ar pārsēšanos) vienā transakcijā.
+ * Formā: passenger_name × N un katram lidojumam seat_<flightId> × N tādā pašā secībā
+ * (1. pasažierim pirmā vieta katrā lidojumā utt.).
+ */
+export async function bookSeats(flightIds: number[], _prev: BookingState, formData: FormData): Promise<BookingState> {
   const name = String(formData.get("name") ?? "").trim();
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const phone = String(formData.get("phone") ?? "").trim();
-  const seatNos = formData.getAll("seat_no").map(String);
-  const passengerNames = formData.getAll("passenger_name").map((v) => String(v).trim());
-  const passengers = Object.fromEntries(seatNos.map((s, i) => [s, passengerNames[i] ?? ""]));
+  const passengers = formData.getAll("passenger_name").map((v) => String(v).trim());
+  const seatsByFlight = new Map(flightIds.map((id) => [id, formData.getAll(`seat_${id}`).map(String)]));
   const values = { name, email, phone, passengers };
+  const n = passengers.length;
 
   // ── Pārbaude ──
   const fieldErrors: NonNullable<BookingState["fieldErrors"]> = {};
-  if (seatNos.length === 0) fieldErrors.seats = "Izvēlies vismaz vienu sēdvietu kartē.";
-  else if (seatNos.length > MAX_SEATS_PER_BOOKING) fieldErrors.seats = `Vienā rezervācijā var būt līdz ${MAX_SEATS_PER_BOOKING} vietām.`;
-  else if (new Set(seatNos).size !== seatNos.length) fieldErrors.seats = "Viena vieta ir izvēlēta divreiz.";
+  if (flightIds.length === 0 || flightIds.length > 2) fieldErrors.seats = "Nederīgs maršruts.";
+  else if (n === 0) fieldErrors.seats = "Izvēlies vismaz vienu sēdvietu kartē.";
+  else if (n > MAX_SEATS_PER_BOOKING) fieldErrors.seats = `Vienā rezervācijā var būt līdz ${MAX_SEATS_PER_BOOKING} pasažieriem.`;
+  else if ([...seatsByFlight.values()].some((seats) => seats.length !== n))
+    fieldErrors.seats = "Katrā lidojumā jāizvēlas tikpat vietu, cik ir pasažieru.";
+  else if ([...seatsByFlight.values()].some((seats) => new Set(seats).size !== seats.length))
+    fieldErrors.seats = "Viena vieta ir izvēlēta divreiz.";
   if (name.length < 2 || name.length > 100) fieldErrors.name = "Ievadi kontaktpersonas vārdu un uzvārdu.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fieldErrors.email = "Ievadi e-pastu formātā vards@piemers.lv.";
   if (phone && !/^\+?[0-9 ()-]{7,20}$/.test(phone)) fieldErrors.phone = "Tālrunis var saturēt tikai ciparus, atstarpes un +.";
   const badPassengers = Object.fromEntries(
-    seatNos.filter((s) => (passengers[s] ?? "").length < 2).map((s) => [s, "Ievadi pasažiera vārdu un uzvārdu."]),
+    passengers.map((p, i) => [i, p]).filter(([, p]) => String(p).length < 2 || String(p).length > 100).map(([i]) => [i, "Ievadi pasažiera vārdu un uzvārdu."]),
   );
   if (Object.keys(badPassengers).length) fieldErrors.passengers = badPassengers;
   if (Object.keys(fieldErrors).length) return { fieldErrors, values };
 
-  // ── Saglabāšana vienā transakcijā: lietotājs → rezervācija → biļetes → maksājums ──
+  // ── Saglabāšana vienā transakcijā: lietotājs → rezervācija → biļetes (katrā lidojumā) → maksājums ──
   let code: string | null = null;
   for (let attempt = 0; attempt < 3 && !code; attempt++) {
     try {
       code = await sql.begin(async (tx) => {
-        const [flight] = await tx<{ model_id: number; status: string; open: boolean }[]>`
-          select a.model_id, f.status, (f.departs_at > now()) as open
-            from flights f join aircraft a on a.id = f.aircraft_id
-           where f.id = ${flightId}
+        const flights = await tx<{ id: number; model_id: number; status: string; open: boolean; departs_at: Date; arrives_at: Date; origin: string; destination: string }[]>`
+          select f.id, a.model_id, f.status, (f.departs_at > now()) as open, f.departs_at, f.arrives_at, r.origin, r.destination
+            from flights f
+            join aircraft a on a.id = f.aircraft_id
+            join routes r   on r.id = f.route_id
+           where f.id in ${tx(flightIds)}
+           order by f.departs_at
         `;
-        if (!flight) throw new BookingError("Šāds lidojums neeksistē.");
-        if (flight.status === "cancelled") throw new BookingError("Šis lidojums ir atcelts, rezervēt nevar.");
-        if (!flight.open) throw new BookingError("Šis lidojums jau ir izlidojis.");
+        if (flights.length !== flightIds.length) throw new BookingError("Šāds lidojums neeksistē.");
+        for (const [i, f] of flights.entries()) {
+          if (f.status === "cancelled") throw new BookingError("Lidojums ir atcelts, rezervēt nevar.");
+          if (!f.open) throw new BookingError("Lidojums jau ir izlidojis.");
+          const prev = flights[i - 1];
+          if (prev) {
+            const gap = (f.departs_at.getTime() - prev.arrives_at.getTime()) / 60_000;
+            if (f.origin !== prev.destination || gap < MIN_CONNECTION_MINUTES || gap > MAX_CONNECTION_MINUTES)
+              throw new BookingError("Šie lidojumi neveido derīgu savienojumu.");
+          }
+        }
 
         // Cenu ņemam no datubāzes (nevis no formas), atbilstoši katras vietas klasei.
-        const seats = await tx<{ seat_no: string; class: string; price_eur: string }[]>`
-          select s.seat_no, s.class, fa.price_eur
-            from aircraft_seats s
-            join fares fa on fa.flight_id = ${flightId} and fa.class = s.class
-           where s.model_id = ${flight.model_id}
-             and s.seat_no in ${tx(seatNos)}
-        `;
-        if (seats.length !== seatNos.length) throw new BookingError("Kāda no izvēlētajām vietām šajā lidmašīnā neeksistē.");
-        const total = seats.reduce((sum, s) => sum + Number(s.price_eur), 0);
+        const tickets: { flightId: number; seat_no: string; class: string; price_eur: string; passenger: string }[] = [];
+        for (const f of flights) {
+          const wanted = seatsByFlight.get(f.id)!;
+          const seats = await tx<{ seat_no: string; class: string; price_eur: string }[]>`
+            select s.seat_no, s.class, fa.price_eur
+              from aircraft_seats s
+              join fares fa on fa.flight_id = ${f.id} and fa.class = s.class
+             where s.model_id = ${f.model_id}
+               and s.seat_no in ${tx(wanted)}
+          `;
+          if (seats.length !== wanted.length) throw new BookingError("Kāda no izvēlētajām vietām šajā lidmašīnā neeksistē.");
+          const bySeat = new Map(seats.map((s) => [s.seat_no, s]));
+          wanted.forEach((seatNo, i) => tickets.push({ flightId: f.id, ...bySeat.get(seatNo)!, passenger: passengers[i] }));
+        }
+        const total = tickets.reduce((sum, t) => sum + Number(t.price_eur), 0);
 
         const [user] = await tx<{ id: number }[]>`
           insert into users (email, name, phone)
@@ -96,10 +123,10 @@ export async function bookSeats(flightId: number, _prev: BookingState, formData:
           returning id, code
         `;
 
-        for (const s of seats) {
+        for (const t of tickets) {
           await tx`
             insert into tickets (ticket_no, booking_id, flight_id, seat_no, class, passenger_name, price_eur)
-            values (${ticketNumber()}, ${booking.id}, ${flightId}, ${s.seat_no}, ${s.class}, ${passengers[s.seat_no]}, ${s.price_eur})
+            values (${ticketNumber()}, ${booking.id}, ${t.flightId}, ${t.seat_no}, ${t.class}, ${t.passenger}, ${t.price_eur})
           `;
         }
 
@@ -111,12 +138,12 @@ export async function bookSeats(flightId: number, _prev: BookingState, formData:
       const e = err as PgError;
       if (e.code === "23505" && e.constraint_name === "tickets_seat_taken") {
         // detail: Key (flight_id, seat_no)=(12, 4C) already exists.
-        const seat = /=\(\d+, ([^)]+)\)/.exec(e.detail ?? "")?.[1];
+        const m = /=\((\d+), ([^)]+)\)/.exec(e.detail ?? "");
         return {
-          error: seat
-            ? `Kāds tikko rezervēja vietu ${seat}. Izvēlies citu; pārējie dati paliek formā.`
+          error: m
+            ? `Kāds tikko rezervēja vietu ${m[2]}${flightIds.length > 1 ? " vienā no lidojumiem" : ""}. Izvēlies citu; pārējie dati paliek formā.`
             : "Kāda no vietām tikko tika rezervēta. Izvēlies citu.",
-          takenSeats: seat ? [seat] : [],
+          takenSeats: m ? [{ flightId: Number(m[1]), seat: m[2] }] : [],
           values,
         };
       }

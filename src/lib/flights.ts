@@ -1,5 +1,7 @@
 import "server-only";
 import { sql } from "./db";
+import { addDays } from "./format";
+import { MAX_CONNECTION_MINUTES, MIN_CONNECTION_MINUTES } from "./booking-rules";
 
 export type SeatClass = "economy" | "business";
 export type FlightStatus = "scheduled" | "delayed" | "cancelled";
@@ -58,6 +60,7 @@ export type TimetableRow = {
 
 export type TicketInfo = {
   ticket_no: string;
+  flight_id: number;
   passenger_name: string;
   seat_no: string;
   class: SeatClass;
@@ -75,7 +78,8 @@ export type BookingDetails = {
   user_email: string;
   payment_status: "paid" | "refunded" | null;
   payment_method: string | null;
-  flight: FlightSummary & { departed: boolean };
+  /** Lidojumi izlidošanas secībā (savienojumam vairāki). */
+  flights: (FlightSummary & { departed: boolean })[];
   tickets: TicketInfo[];
 };
 
@@ -137,6 +141,7 @@ export async function getFareCalendar(filters: {
   days: number;
 }): Promise<CalendarDay[]> {
   const { origin, destination, start, days } = filters;
+  const end = addDays(start, days - 1);
   const rows = await sql<CalendarDay[]>`
     with fl as (
       select (f.departs_at at time zone o.tz)::date as day,
@@ -148,15 +153,95 @@ export async function getFareCalendar(filters: {
          and f.status <> 'cancelled'
          ${origin ? sql`and r.origin = ${origin}` : sql``}
          ${destination ? sql`and r.destination = ${destination}` : sql``}
-         and (f.departs_at at time zone o.tz)::date between ${start}::date and ${start}::date + ${days - 1}::int
+         and (f.departs_at at time zone o.tz)::date between ${start}::date and ${end}::date
+      ${origin && destination ? sql`union all select c.day, c.price from (${connectionPairs(origin, destination, start, end)}) c` : sql``}
     )
     select to_char(d, 'YYYY-MM-DD') as date, min(fl.price) as min_price, count(fl.day)::int as flights
-      from generate_series(${start}::date, ${start}::date + ${days - 1}::int, interval '1 day') as d
+      from generate_series(${start}::date, ${end}::date, interval '1 day') as d
       left join fl on fl.day = d::date
      group by d
      order by d
   `;
   return [...rows];
+}
+
+// ── Savienojumi ar vienu pārsēšanos ─────────────────────────────────────────
+
+
+/**
+ * Savienojumi origin → X → destination, kur pirmais lidojums izlido norādītajās dienās (izlidošanas vietējā laikā).
+ * Katram pirmajam lidojumam tikai agrākais iespējamais turpinājums.
+ */
+function connectionPairs(origin: string, destination: string, from: string, to: string) {
+  return sql`
+    select distinct on (f1.id)
+           f1.id as first_id, f2.id as second_id,
+           (f1.departs_at at time zone o.tz)::date as day,
+           (select min(x.price_eur) from fares x where x.flight_id = f1.id)
+             + (select min(x.price_eur) from fares x where x.flight_id = f2.id) as price
+      from flights f1
+      join routes r1  on r1.id = f1.route_id
+      join airports o on o.code = r1.origin
+      join routes r2  on r2.origin = r1.destination and r2.destination = ${destination}
+      join flights f2 on f2.route_id = r2.id
+     where r1.origin = ${origin}
+       and r1.destination <> ${destination}
+       and f1.departs_at > now()
+       and f1.status <> 'cancelled'
+       and f2.status <> 'cancelled'
+       and (f1.departs_at at time zone o.tz)::date between ${from}::date and ${to}::date
+       and f2.departs_at between f1.arrives_at + make_interval(mins => ${MIN_CONNECTION_MINUTES})
+                             and f1.arrives_at + make_interval(mins => ${MAX_CONNECTION_MINUTES})
+     order by f1.id, f2.departs_at
+  `;
+}
+
+export type Connection = {
+  /** URL daļa: "123-456" */
+  id: string;
+  legs: [FlightSummary, FlightSummary];
+  via_city: string;
+  via: string;
+  layover_minutes: number;
+  duration_minutes: number;
+  price_from: number | null;
+  free_seats: number;
+};
+
+/** Savienojumi ar vienu pārsēšanos konkrētā dienā, kārtoti pēc ielidošanas laika. */
+export async function searchConnections(filters: {
+  origin: string;
+  destination: string;
+  date: string;
+  limit?: number;
+}): Promise<Connection[]> {
+  const { origin, destination, date, limit = 12 } = filters;
+  const pairs = await sql<{ first_id: number; second_id: number }[]>`
+    select first_id, second_id from (${connectionPairs(origin, destination, date, date)}) c
+  `;
+  if (pairs.length === 0) return [];
+  const ids = pairs.flatMap((p) => [p.first_id, p.second_id]);
+  const flights = new Map(
+    (await sql<FlightSummary[]>`${flightSelect()} where f.id in ${sql(ids)}`).map((f) => [f.id, f]),
+  );
+  return pairs
+    .map(({ first_id, second_id }) => toConnection(flights.get(first_id)!, flights.get(second_id)!))
+    .sort((a, b) => a.legs[1].arrives_at.getTime() - b.legs[1].arrives_at.getTime())
+    .slice(0, limit);
+}
+
+function toConnection(a: FlightSummary, b: FlightSummary): Connection {
+  const minutes = (x: Date, y: Date) => Math.round((y.getTime() - x.getTime()) / 60_000);
+  return {
+    id: `${a.id}-${b.id}`,
+    legs: [a, b],
+    via: a.destination,
+    via_city: a.destination_city,
+    layover_minutes: minutes(a.arrives_at, b.departs_at),
+    duration_minutes: minutes(a.departs_at, b.arrives_at),
+    price_from: a.price_from && b.price_from ? Number(a.price_from) + Number(b.price_from) : null,
+    free_seats: Math.min(a.free_seats, b.free_seats),
+  };
 }
 
 export type Destination = {
@@ -205,6 +290,24 @@ export async function getFlight(id: number): Promise<FlightDetails | null> {
   return { ...flight, fares: [...fares] };
 }
 
+/**
+ * Maršruts no viena vai vairākiem lidojumiem (savienojums ar pārsēšanos).
+ * null, ja kāds lidojums neeksistē vai lidojumi neveido derīgu savienojumu.
+ */
+export async function getItinerary(ids: number[]): Promise<FlightDetails[] | null> {
+  const legs: FlightDetails[] = [];
+  for (const id of ids) {
+    const f = await getFlight(id);
+    if (!f) return null;
+    legs.push(f);
+  }
+  for (let i = 1; i < legs.length; i++) {
+    const gap = (legs[i].departs_at.getTime() - legs[i - 1].arrives_at.getTime()) / 60_000;
+    if (legs[i].origin !== legs[i - 1].destination || gap < MIN_CONNECTION_MINUTES || gap > MAX_CONNECTION_MINUTES) return null;
+  }
+  return legs;
+}
+
 /** Lidmašīnas sēdvietas ar atzīmi, vai tās jau ir aizņemtas ar aktīvu biļeti. */
 export async function getSeatMap(flightId: number): Promise<SeatInfo[]> {
   const seats = await sql<SeatInfo[]>`
@@ -245,11 +348,10 @@ export async function getTimetable(): Promise<TimetableRow[]> {
 }
 
 export async function getBooking(code: string): Promise<BookingDetails | null> {
-  const [b] = await sql<(Omit<BookingDetails, "flight" | "tickets"> & { flight_id: number })[]>`
+  const [b] = await sql<Omit<BookingDetails, "flights" | "tickets">[]>`
     select b.code, b.status, b.total_eur, b.created_at, b.cancelled_at,
            u.name as user_name, u.email as user_email,
-           p.status as payment_status, p.method as payment_method,
-           (select t.flight_id from tickets t where t.booking_id = b.id limit 1) as flight_id
+           p.status as payment_status, p.method as payment_method
       from bookings b
       join users u on u.id = b.user_id
       left join lateral (
@@ -259,19 +361,18 @@ export async function getBooking(code: string): Promise<BookingDetails | null> {
   `;
   if (!b) return null;
 
-  const [flight] = await sql<(FlightSummary & { departed: boolean })[]>`
-    ${flightSelect()} where f.id = ${b.flight_id}
-  `;
   const tickets = await sql<TicketInfo[]>`
-    select t.ticket_no, t.passenger_name, t.seat_no, t.class, t.price_eur, t.status
+    select t.ticket_no, t.flight_id, t.passenger_name, t.seat_no, t.class, t.price_eur, t.status
       from tickets t
       join bookings bk on bk.id = t.booking_id
      where bk.code = ${b.code}
      order by t.id
   `;
-  const { flight_id: _flightId, ...booking } = b;
-  void _flightId;
-  return { ...booking, flight, tickets: [...tickets] };
+  const flightIds = [...new Set(tickets.map((t) => t.flight_id))];
+  const flights = await sql<(FlightSummary & { departed: boolean })[]>`
+    ${flightSelect()} where f.id in ${sql(flightIds)} order by f.departs_at
+  `;
+  return { ...b, flights: [...flights], tickets: [...tickets] };
 }
 
 export type SyncStatus = {

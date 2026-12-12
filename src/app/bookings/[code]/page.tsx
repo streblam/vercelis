@@ -7,6 +7,7 @@ import { CLASS_LABEL, formatLongDay, formatPrice, maskEmail, plural } from "@/li
 import { FlightRoute } from "@/components/flight-route";
 import { StatusBadge } from "@/components/status-badge";
 import { link } from "@/components/ui";
+import { LayoverNote } from "@/components/layover";
 import { CancelForm } from "./cancel-form";
 
 export const metadata = { title: "Rezervācija" };
@@ -29,7 +30,9 @@ async function BookingDetails({ params }: { params: PageProps<"/bookings/[code]"
   const b = await getBooking(code);
   if (!b) notFound();
 
-  const f = b.flight;
+  const f = b.flights[0];
+  const last = b.flights[b.flights.length - 1];
+  const multi = b.flights.length > 1;
   const cancelled = b.status === "cancelled";
   const active = b.tickets.filter((t) => t.status === "active");
 
@@ -69,22 +72,43 @@ async function BookingDetails({ params }: { params: PageProps<"/bookings/[code]"
             </p>
           </div>
           <div className="text-right text-sm">
-            <p className="font-mono font-semibold">{f.flight_no}</p>
+            <p className="font-mono font-semibold">{b.flights.map((x) => x.flight_no).join(" + ")}</p>
             <p className="text-white/70 first-letter:uppercase">{formatLongDay(f.departs_at, f.origin_tz)}</p>
           </div>
         </header>
 
-        <div className="px-6 py-6">
-          {f.status !== "scheduled" && (
-            <p className="mb-4">
-              <StatusBadge status={f.status} />
-            </p>
+        <ol className="space-y-6 px-6 py-6">
+          {multi && (
+            <li className="text-sm font-medium text-ink-2">
+              {f.origin_city} → {last.destination_city} · 1 pārsēšanās: {f.destination_city}
+            </li>
           )}
-          <FlightRoute {...f} size="lg" />
-          <p className="mt-4 text-sm text-ink-3">
-            {f.aircraft_model} · {f.aircraft_registration} · laiki lidostu vietējā laikā
-          </p>
-        </div>
+          {b.flights.map((x, i) => (
+            <li key={x.id}>
+              {(multi || x.status !== "scheduled") && (
+                <p className="mb-3 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                  {multi && <span className="grid size-5 place-items-center rounded-full bg-ink font-mono text-[0.625rem] text-white">{i + 1}</span>}
+                  {multi && <span className="font-mono font-semibold text-ink-2">{x.flight_no}</span>}
+                  {x.status !== "scheduled" && <StatusBadge status={x.status} />}
+                </p>
+              )}
+              <FlightRoute {...x} size={multi ? "md" : "lg"} />
+              <p className="mt-3 text-sm text-ink-3">
+                {x.aircraft_model} · {x.aircraft_registration}
+                {!multi && " · laiki lidostu vietējā laikā"}
+              </p>
+              {multi && i < b.flights.length - 1 && (
+                <div className="mt-4">
+                  <LayoverNote
+                    city={x.destination_city}
+                    code={x.destination}
+                    minutes={Math.round((b.flights[i + 1].departs_at.getTime() - x.arrives_at.getTime()) / 60_000)}
+                  />
+                </div>
+              )}
+            </li>
+          ))}
+        </ol>
 
         {/* Perforācija */}
         <div aria-hidden className="relative h-6">
@@ -97,24 +121,37 @@ async function BookingDetails({ params }: { params: PageProps<"/bookings/[code]"
           <h2 id="tickets-title" className="mb-3 text-sm font-semibold">
             {b.tickets.length} {plural(b.tickets.length, "biļete", "biļetes")}
           </h2>
-          <ul className="divide-y divide-line rounded-xl border border-line">
-            {b.tickets.map((t) => {
-              const voided = t.status === "cancelled";
-              return (
-                <li key={t.ticket_no} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3.5">
-                  <span className={`font-medium ${voided ? "text-ink-3 line-through" : ""}`}>{t.passenger_name}</span>
-                  <span className="row-span-2 text-right">
-                    <span className="block text-[0.6875rem] font-medium tracking-wider text-ink-3 uppercase">Vieta</span>
-                    <span className={`font-mono text-2xl font-semibold ${voided ? "text-ink-4" : ""}`}>{t.seat_no}</span>
-                  </span>
-                  <span className="text-xs text-ink-3">
-                    {CLASS_LABEL[t.class]} · {formatPrice(t.price_eur)} · biļete <span className="font-mono">{t.ticket_no}</span>
-                    {voided && " · anulēta"}
-                  </span>
-                </li>
-              );
-            })}
-          </ul>
+          <div className="space-y-4">
+            {b.flights.map((x) => (
+              <div key={x.id}>
+                {multi && (
+                  <p className="mb-2 text-xs text-ink-3">
+                    <span className="font-mono font-semibold text-ink-2">{x.flight_no}</span> · {x.origin_city} → {x.destination_city}
+                  </p>
+                )}
+                <ul className="divide-y divide-line rounded-xl border border-line">
+                  {b.tickets
+                    .filter((t) => t.flight_id === x.id)
+                    .map((t) => {
+                      const voided = t.status === "cancelled";
+                      return (
+                        <li key={t.ticket_no} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3.5">
+                          <span className={`font-medium ${voided ? "text-ink-3 line-through" : ""}`}>{t.passenger_name}</span>
+                          <span className="row-span-2 text-right">
+                            <span className="block text-[0.6875rem] font-medium tracking-wider text-ink-3 uppercase">Vieta</span>
+                            <span className={`font-mono text-2xl font-semibold ${voided ? "text-ink-4" : ""}`}>{t.seat_no}</span>
+                          </span>
+                          <span className="text-xs text-ink-3">
+                            {CLASS_LABEL[t.class]} · {formatPrice(t.price_eur)} · biļete <span className="font-mono">{t.ticket_no}</span>
+                            {voided && " · anulēta"}
+                          </span>
+                        </li>
+                      );
+                    })}
+                </ul>
+              </div>
+            ))}
+          </div>
         </section>
 
         <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line bg-well/60 px-6 py-5 text-sm">
@@ -135,7 +172,7 @@ async function BookingDetails({ params }: { params: PageProps<"/bookings/[code]"
         <Link href="/" className={`text-sm ${link}`}>
           Meklēt citus lidojumus
         </Link>
-        {!cancelled && !f.departed && active.length > 0 && <CancelForm code={b.code} />}
+        {!cancelled && !b.flights.some((x) => x.departed) && active.length > 0 && <CancelForm code={b.code} />}
       </div>
     </>
   );

@@ -8,27 +8,31 @@ import { field } from "@/components/ui";
 
 const HUB = "RIX";
 
-type Group = { key: string; city: string; code: string; rows: TimetableRow[] };
+type Group = { key: string; from: { code: string; city: string }; to: { code: string; city: string }; rows: TimetableRow[] };
 
-/** Laika tabula pa galamērķiem (turp un atpakaļ kopā) ar meklēšanu pēc pilsētas, koda vai reisa numura. */
+/** Laika tabula pa maršrutiem (turp un atpakaļ kopā) ar meklēšanu pēc pilsētas, koda vai reisa numura. */
 export function TimetableView({ rows }: { rows: TimetableRow[] }) {
   const [query, setQuery] = useState("");
   const q = query.trim().toLocaleLowerCase("lv");
 
   const groups = new Map<string, Group>();
   for (const r of rows) {
-    const outbound = r.origin === HUB;
-    const code = outbound ? r.destination : r.origin;
-    const city = outbound ? r.destination_city : r.origin_city;
-    const g = groups.get(code) ?? { key: code, city, code, rows: [] };
+    // Pāris: Rīga vienmēr pirmā, citādi pēc alfabēta; turp un atpakaļ vienā grupā.
+    const a = { code: r.origin, city: r.origin_city };
+    const b = { code: r.destination, city: r.destination_city };
+    const [from, to] = b.code === HUB || (a.code !== HUB && b.city.localeCompare(a.city, "lv") < 0) ? [b, a] : [a, b];
+    const key = `${from.code}-${to.code}`;
+    const g = groups.get(key) ?? { key, from, to, rows: [] };
     g.rows.push(r);
-    groups.set(code, g);
+    groups.set(key, g);
   }
-  const all = [...groups.values()].sort((a, b) => a.city.localeCompare(b.city, "lv"));
+  const all = [...groups.values()].sort(
+    (a, b) => Number(b.from.code === HUB) - Number(a.from.code === HUB) || a.from.city.localeCompare(b.from.city, "lv") || a.to.city.localeCompare(b.to.city, "lv"),
+  );
   const visible = q
-    ? all.filter((g) => [g.city, g.code, ...g.rows.map((r) => r.flight_no)].some((s) => s.toLocaleLowerCase("lv").includes(q)))
+    ? all.filter((g) => [g.from.city, g.from.code, g.to.city, g.to.code, ...g.rows.map((r) => r.flight_no)].some((s) => s.toLocaleLowerCase("lv").includes(q)))
     : all;
-  for (const g of all) g.rows.sort((a, b) => Number(b.origin === HUB) - Number(a.origin === HUB) || a.departure_local.localeCompare(b.departure_local));
+  for (const g of all) g.rows.sort((a, b) => Number(b.origin === g.from.code) - Number(a.origin === g.from.code) || a.departure_local.localeCompare(b.departure_local));
 
   return (
     <>
@@ -51,7 +55,7 @@ export function TimetableView({ rows }: { rows: TimetableRow[] }) {
           </div>
         </div>
         <p className="text-sm text-ink-3" aria-live="polite">
-          {visible.length} no {all.length} galamērķiem · {rows.length} laika tabulas ieraksti
+          {visible.length} no {all.length} maršrutiem · {rows.length} laika tabulas ieraksti
         </p>
       </div>
 
@@ -69,9 +73,12 @@ export function TimetableView({ rows }: { rows: TimetableRow[] }) {
             <section key={g.key} aria-labelledby={`tt-${g.key}`} className="overflow-hidden rounded-xl bg-card shadow-card">
               <header className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
                 <h2 id={`tt-${g.key}`} className="font-semibold">
-                  Rīga ⇄ {g.city} <span className="ml-1 font-mono text-sm font-normal text-ink-3">{g.code}</span>
+                  {g.from.city} ⇄ {g.to.city}
+                  <span className="ml-2 font-mono text-sm font-normal text-ink-3">
+                    {g.from.code}–{g.to.code}
+                  </span>
                 </h2>
-                <Link href={`/?from=${HUB}&to=${g.code}`} className="text-sm font-medium text-sea hover:underline">
+                <Link href={`/?from=${g.from.code}&to=${g.to.code}`} className="text-sm font-medium text-sea hover:underline">
                   Cenas un datumi →
                 </Link>
               </header>

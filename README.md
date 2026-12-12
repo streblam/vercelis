@@ -6,6 +6,8 @@ Klases darbs: Next.js 16 (App Router) + Postgres (Supabase), izvietots Vercel.
 ## Iespējas
 
 - Lidojumu meklēšana pēc maršruta un datuma ar cenu kalendāru (zemākā cena katrā dienā, lētākā diena iezīmēta)
+- Tiešie reisi no Rīgas un starp tuvākajām pilsētām, kā arī savienojumi ar vienu pārsēšanos
+  (45 min–12 h; ilgāka par 6 h tiek rādīta ar brīdinājumu), rezervējami vienā rezervācijā ar vietu izvēli katrā lidojumā
 - Galamērķu saraksts ar zemāko cenu un izlidojumu tablo sākumlapā; laiki katras lidostas vietējā laikā
 - Laika tabula (`/timetable`): reisi pa galamērķiem, meklēšana pēc pilsētas, koda vai reisa numura
 - Datu sinhronizācija ar pogu lapas apakšā (vai `npm run sync`): rezervācijas netiek dzēstas
@@ -65,7 +67,9 @@ npm run sync -- --cache                # izmanto iepriekš lejupielādētos datu
 Reālas lidostas no [OurAirports](https://ourairports.com/data/) (public domain): nosaukums, valsts un koordinātas.
 No attāluma tiek aprēķināts lidojuma ilgums, lidmašīnas tips (ATR 72 / A220 / 737) un bāzes cena.
 Galamērķi ir tipiski Rīgas lidostas galamērķi (`DESTINATIONS` failā
-[`src/lib/sync/ourairports.mjs`](src/lib/sync/ourairports.mjs)); izlidošanas laiki un dienas ir ģenerēti.
+[`src/lib/sync/ourairports.mjs`](src/lib/sync/ourairports.mjs)). Izlidošanas laiki no Rīgas ir izvēlēti tā,
+lai Rīgā sanāktu pārsēšanās starp pēc iespējas vairāk pilsētām. Papildus katra pilsēta ir savienota ar
+līdz 4 tuvākajām (300–2500 km) ar 2–3 tiešajiem reisiem nedēļā.
 
 ### AeroDataBox (reāls lidojumu saraksts, vajag atslēgu)
 
