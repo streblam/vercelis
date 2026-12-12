@@ -14,19 +14,27 @@ type Props = {
   maxDate: string;
 };
 
-/** Meklēšana: no → uz → datums. Galamērķu sarakstā tikai tās lidostas, uz kurām no izvēlētās tiešām lido. */
+/** Meklēšana: no → uz → datums. Galamērķi sadalīti: tiešie reisi un ar vienu pārsēšanos. */
 export function SearchForm({ airports, connections, origin: initialOrigin, destination: initialDestination, date, today, maxDate }: Props) {
   const [origin, setOrigin] = useState(initialOrigin);
   const [destination, setDestination] = useState(initialDestination ?? "");
   const byCode = new Map(airports.map((a) => [a.code, a]));
   const origins = airports.filter((a) => connections[a.code]?.length);
-  const reachable = (connections[origin] ?? []).map((c) => byCode.get(c)).filter((a): a is Airport => !!a);
-  reachable.sort((a, b) => a.city.localeCompare(b.city, "lv"));
-  const canSwap = Boolean(destination) && Boolean(connections[destination]?.includes(origin));
+  // Tiešie galamērķi un tie, uz kuriem var aizlidot ar vienu pārsēšanos.
+  const reach = (from: string) => {
+    const direct = new Set(connections[from] ?? []);
+    const oneStop = new Set([...direct].flatMap((x) => connections[x] ?? []).filter((c) => c !== from && !direct.has(c)));
+    return { direct, oneStop };
+  };
+  const toAirports = (codes: Set<string>) =>
+    [...codes].map((c) => byCode.get(c)).filter((a): a is Airport => !!a).sort((a, b) => a.city.localeCompare(b.city, "lv"));
+  const { direct, oneStop } = reach(origin);
+  const canReach = (from: string, to: string) => reach(from).direct.has(to) || reach(from).oneStop.has(to);
+  const canSwap = Boolean(destination) && canReach(destination, origin);
 
   function changeOrigin(code: string) {
     setOrigin(code);
-    if (destination && !connections[code]?.includes(destination)) setDestination("");
+    if (destination && !canReach(code, destination)) setDestination("");
   }
 
   return (
@@ -59,7 +67,8 @@ export function SearchForm({ airports, connections, origin: initialOrigin, desti
         title="Uz"
         value={destination}
         onChange={setDestination}
-        airports={reachable}
+        airports={toAirports(direct)}
+        oneStop={toAirports(oneStop)}
         emptyLabel="Jebkurš galamērķis"
       />
 
@@ -86,6 +95,7 @@ function AirportSelect({
   value,
   onChange,
   airports,
+  oneStop = [],
   emptyLabel,
 }: {
   id: string;
@@ -94,8 +104,14 @@ function AirportSelect({
   value: string;
   onChange: (code: string) => void;
   airports: Airport[];
+  oneStop?: Airport[];
   emptyLabel?: string;
 }) {
+  const option = (a: Airport) => (
+    <option key={a.code} value={a.code}>
+      {a.city} · {a.code}
+    </option>
+  );
   return (
     <div>
       <label htmlFor={id} className={label}>{title}</label>
@@ -108,11 +124,14 @@ function AirportSelect({
           className={`${field} appearance-none pr-9 font-medium`}
         >
           {emptyLabel && <option value="">{emptyLabel}</option>}
-          {airports.map((a) => (
-            <option key={a.code} value={a.code}>
-              {a.city} · {a.code}
-            </option>
-          ))}
+          {oneStop.length > 0 ? (
+            <>
+              <optgroup label="Tiešie reisi">{airports.map(option)}</optgroup>
+              <optgroup label="Ar pārsēšanos">{oneStop.map(option)}</optgroup>
+            </>
+          ) : (
+            airports.map(option)
+          )}
         </select>
         <svg viewBox="0 0 20 20" className="pointer-events-none absolute top-1/2 right-3 mt-[3px] size-4 -translate-y-1/2 text-ink-3" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
           <path d="m6 8 4 4 4-4" />

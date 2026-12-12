@@ -6,13 +6,14 @@ import {
   getConnections,
   getDestinations,
   getFareCalendar,
+  searchConnections,
   searchFlights,
   type Airport,
 } from "@/lib/flights";
 import { addDays, daysBetween, formatDateHeading, plural, SEARCH_DAYS, todayInRiga } from "@/lib/format";
 import { SearchForm } from "@/components/search/search-form";
 import { FareCalendar } from "@/components/search/fare-calendar";
-import { DepartureBoard, FlightCards } from "@/components/search/flight-list";
+import { ConnectionCards, DepartureBoard, FlightCards } from "@/components/search/flight-list";
 import { DestinationGrid } from "@/components/search/destination-grid";
 import { link } from "@/components/ui";
 
@@ -175,10 +176,13 @@ async function Results({
   const offset = Math.min(Math.max(daysBetween(today, date) - 3, 0), SEARCH_DAYS - CALENDAR_DAYS);
   const start = addDays(today, offset);
 
-  const [calendar, flights] = await Promise.all([
+  const [calendar, flights, connections] = await Promise.all([
     getFareCalendar({ origin: filters.origin, destination: filters.destination, start, days: CALENDAR_DAYS }),
     searchFlights({ origin: filters.origin, destination: filters.destination, date, sort: filters.sort }),
+    filters.destination ? searchConnections({ origin: filters.origin, destination: filters.destination, date }) : Promise.resolve([]),
   ]);
+  if (filters.sort === "price") connections.sort((a, b) => (a.price_from ?? Infinity) - (b.price_from ?? Infinity));
+  const total = flights.length + connections.length;
   const current = { ...filters, date };
   const prev = offset > 0 ? addDays(start, -Math.min(CALENDAR_DAYS, offset) + 3) : undefined;
   const next = offset < SEARCH_DAYS - CALENDAR_DAYS ? addDays(start, CALENDAR_DAYS + 3) : undefined;
@@ -190,7 +194,9 @@ async function Results({
         <h2 className="text-2xl font-semibold tracking-tight">
           {originCity} → {destinationCity ?? "visi galamērķi"}
         </h2>
-        <p className="mt-1 text-sm text-ink-3">Zemākā cena katrā dienā. Lētākā diena ir iezīmēta.</p>
+        <p className="mt-1 text-sm text-ink-3">
+          Zemākā cena katrā dienā{filters.destination ? ", ieskaitot savienojumus ar pārsēšanos" : ""}. Lētākā diena ir iezīmēta.
+        </p>
       </div>
 
       <FareCalendar days={calendar} selected={date} href={(d) => searchHref(current, { date: d })} prev={prev} next={next} />
@@ -200,10 +206,10 @@ async function Results({
           <h3 id="results-title" className="text-lg font-semibold tracking-tight first-letter:uppercase">
             {formatDateHeading(date)}
             <span className="ml-2 text-base font-normal text-ink-3">
-              {flights.length} {plural(flights.length, "lidojums", "lidojumi")}
+              {total} {plural(total, "variants", "varianti")}
             </span>
           </h3>
-          {flights.length > 1 && (
+          {total > 1 && (
             <div role="group" aria-label="Kārtot" className="inline-flex rounded-lg bg-ink/5 p-1 text-sm font-medium">
               {(["time", "price"] as const).map((s) => (
                 <Link
@@ -220,7 +226,7 @@ async function Results({
           )}
         </div>
 
-        {flights.length === 0 ? (
+        {total === 0 ? (
           <EmptyState
             title={date === today ? "Šodien šajā maršrutā vairs lidojumu nav" : "Šajā datumā lidojumu nav"}
             text={
@@ -235,7 +241,22 @@ async function Results({
             }
           />
         ) : filters.destination ? (
-          <FlightCards flights={flights} />
+          <div className="space-y-8">
+            {flights.length > 0 && (
+              <div>
+                {connections.length > 0 && <h4 className="mb-3 text-sm font-semibold text-ink-2">Tiešie reisi</h4>}
+                <FlightCards flights={flights} />
+              </div>
+            )}
+            {connections.length > 0 && (
+              <div>
+                <h4 className="mb-3 text-sm font-semibold text-ink-2">
+                  Ar pārsēšanos <span className="font-normal text-ink-3">· pārsēšanās no 45 min līdz 12 h; ilgākas par 6 h ir atzīmētas</span>
+                </h4>
+                <ConnectionCards connections={connections} />
+              </div>
+            )}
+          </div>
         ) : (
           <DepartureBoard flights={flights} />
         )}

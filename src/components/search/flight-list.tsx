@@ -1,7 +1,9 @@
 import Link from "next/link";
-import type { FlightSummary } from "@/lib/flights";
-import { arrivalDayOffset, formatDuration, formatPrice, formatTime, plural } from "@/lib/format";
-import { FlightRoute } from "../flight-route";
+import type { Connection, FlightSummary } from "@/lib/flights";
+import { arrivalDayOffset, formatDuration, formatMinutes, formatPrice, formatTime, plural } from "@/lib/format";
+import { LONG_LAYOVER_MINUTES } from "@/lib/booking-rules";
+import { FlightRoute, PlaneIcon } from "../flight-route";
+import { LayoverWarningIcon } from "../layover";
 import { StatusBadge } from "../status-badge";
 
 const LOW_SEATS = 9;
@@ -119,5 +121,91 @@ export function DepartureBoard({ flights, showOrigin = false }: { flights: Fligh
         })}
       </ul>
     </div>
+  );
+}
+
+/** Savienojumi ar pārsēšanos: kopējais laiks, pārsēšanās pilsēta un ilgums, kopējā cena. */
+export function ConnectionCards({ connections }: { connections: Connection[] }) {
+  return (
+    <ul className="space-y-3">
+      {connections.map((c) => {
+        const [a, b] = c.legs;
+        const offset = arrivalDayOffset(a.departs_at, a.origin_tz, b.arrives_at, b.destination_tz);
+        const seats = c.free_seats <= LOW_SEATS
+          ? { text: `Palikušas ${c.free_seats} ${plural(c.free_seats, "vieta", "vietas")}`, tone: "text-amber-ink font-medium" }
+          : { text: `${c.free_seats} brīvas vietas`, tone: "text-ink-3" };
+        return (
+          <li key={c.id}>
+            <Link
+              href={`/flights/${c.id}`}
+              className="group grid gap-4 rounded-xl bg-card p-4 shadow-card transition-shadow duration-200 ease-out hover:shadow-raised sm:grid-cols-[1fr_auto] sm:gap-6 sm:p-5"
+            >
+              <div>
+                <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-ink-3">
+                  <span className="font-mono font-semibold text-ink-2">
+                    {a.flight_no} + {b.flight_no}
+                  </span>
+                  <span aria-hidden>·</span>
+                  <span>Kopā {formatMinutes(c.duration_minutes)}</span>
+                  {c.layover_minutes > LONG_LAYOVER_MINUTES && (
+                    <span className="inline-flex h-6 items-center rounded-full bg-danger-soft px-2.5 font-medium text-danger">Ilga pārsēšanās</span>
+                  )}
+                </div>
+                <div className="grid grid-cols-[auto_1fr_auto] items-center gap-3 sm:gap-5">
+                  <div>
+                    <div className="font-mono text-2xl font-semibold tracking-tight tabular-nums">{formatTime(a.departs_at, a.origin_tz)}</div>
+                    <div className="mt-0.5 text-sm text-ink-3">
+                      <span className="font-mono font-medium text-ink-2">{a.origin}</span> {a.origin_city}
+                    </div>
+                  </div>
+                  <div className="flex min-w-16 flex-col items-center gap-1.5 text-xs">
+                    <span className="font-medium text-amber-ink">1 pārsēšanās</span>
+                    <span aria-hidden className="flex w-full items-center">
+                      <span className="size-1.5 shrink-0 rounded-full border border-ink-4" />
+                      <span className="h-px flex-1 bg-[repeating-linear-gradient(90deg,var(--color-ink-4)_0_4px,transparent_4px_8px)]" />
+                      <span className="size-2.5 shrink-0 rounded-full border-2 border-amber bg-card" />
+                      <span className="h-px flex-1 bg-[repeating-linear-gradient(90deg,var(--color-ink-4)_0_4px,transparent_4px_8px)]" />
+                      <PlaneIcon className="size-4 shrink-0 text-ink-2" />
+                    </span>
+                    <span className={`inline-flex items-center gap-1 text-center ${c.layover_minutes > LONG_LAYOVER_MINUTES ? "font-medium text-danger" : "text-ink-3"}`}>
+                      {c.layover_minutes > LONG_LAYOVER_MINUTES && <LayoverWarningIcon />}
+                      {c.via_city} · {formatMinutes(c.layover_minutes)}
+                    </span>
+                  </div>
+                  <div className="text-right">
+                    <div className="font-mono text-2xl font-semibold tracking-tight tabular-nums">
+                      {formatTime(b.arrives_at, b.destination_tz)}
+                      {offset > 0 && <sup className="ml-0.5 font-sans text-xs font-semibold text-amber-ink">+{offset}</sup>}
+                    </div>
+                    <div className="mt-0.5 text-sm text-ink-3">
+                      {b.destination_city} <span className="font-mono font-medium text-ink-2">{b.destination}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-4 border-t border-line pt-3 sm:min-w-36 sm:flex-col sm:items-end sm:justify-center sm:border-t-0 sm:border-l sm:pt-0 sm:pl-6">
+                {c.price_from !== null ? (
+                  <div className="sm:text-right">
+                    <div className="text-xs text-ink-3">kopā no</div>
+                    <div className="text-2xl font-semibold tracking-tight tabular-nums">{formatPrice(c.price_from)}</div>
+                  </div>
+                ) : (
+                  <div />
+                )}
+                <div className="flex flex-col items-end gap-1.5">
+                  <span className={`text-xs ${seats.tone}`}>{seats.text}</span>
+                  {c.free_seats > 0 && (
+                    <span className="inline-flex h-9 items-center gap-1 rounded-lg bg-ink px-3.5 text-sm font-medium text-white transition-colors group-hover:bg-ink-2">
+                      Izvēlēties
+                      <span aria-hidden className="transition-transform duration-200 ease-out group-hover:translate-x-0.5">→</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            </Link>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
