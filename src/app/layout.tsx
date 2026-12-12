@@ -30,9 +30,14 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/" className="font-semibold tracking-tight">
               VL<span className="text-sky-700"> Air</span>
             </Link>
-            <Link href="/bookings" className="text-sm font-medium text-zinc-600 hover:text-zinc-900">
-              Mana rezervācija
-            </Link>
+            <div className="flex gap-5 text-sm font-medium text-zinc-600">
+              <Link href="/timetable" className="hover:text-zinc-900">
+                Laika tabula
+              </Link>
+              <Link href="/bookings" className="hover:text-zinc-900">
+                Mana rezervācija
+              </Link>
+            </div>
           </nav>
         </header>
         {children}
