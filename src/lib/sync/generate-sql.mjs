@@ -1,6 +1,14 @@
+// SQL, kas no laika tabulas (schedules) ģenerē sēdvietas, konkrētus lidojumus un cenas.
+// JS modulis (nevis .sql fails), lai to var izmantot gan Next.js serveris (sinhronizācijas poga),
+// gan Node skripti (npm run db:setup, npm run sync) bez failu nolasīšanas no diska.
+// Atkārtota palaišana neko nedublē un pagarina lidojumu sarakstu līdz 60 dienām no šodienas.
+
+export const HORIZON_DAYS = 60;
+
+export const GENERATE_SQL = /* sql */ `
 -- Ģenerē sēdvietas, konkrētus lidojumus un cenas no laika tabulas (schedules).
 -- Darbojas gan ar demonstrācijas tīklu, gan ar importētiem reālajiem datiem.
--- Atkārtota palaišana neko nedublē un pagarina lidojumu sarakstu līdz 30 dienām no šodienas.
+-- Atkārtota palaišana neko nedublē un pagarina lidojumu sarakstu līdz 60 dienām no šodienas.
 
 -- Katra lidmašīnas modeļa sēdvietas pēc izkārtojuma (layout) un rindu skaita
 insert into aircraft_seats (model_id, seat_no, row_no, letter, class)
@@ -10,7 +18,7 @@ select m.id, r || l, r, l, case when r <= m.business_rows then 'business' else '
  cross join regexp_split_to_table(replace(m.layout, '-', ''), '') as l
 on conflict (model_id, seat_no) do nothing;
 
--- Konkrēti lidojumi pēc laika tabulas nākamajām 30 dienām
+-- Konkrēti lidojumi pēc laika tabulas nākamajām 60 dienām
 insert into flights (route_id, schedule_id, aircraft_id, departs_at, arrives_at)
 select r.id, s.id, s.aircraft_id,
        (d::date + s.departure_time) at time zone o.tz,
@@ -19,7 +27,7 @@ select r.id, s.id, s.aircraft_id,
   join routes r   on r.id = s.route_id
   join airports o on o.code = r.origin
  cross join generate_series(greatest(current_date, s.valid_from),
-                            least(current_date + 30, s.valid_to),
+                            least(current_date + 60, s.valid_to),
                             interval '1 day') as d
  where extract(isodow from d)::int = any (s.days_of_week)
 on conflict (route_id, departs_at) do nothing;
@@ -43,13 +51,4 @@ select f.id, 'business', round(e.price_eur * 2.5 / 5) * 5
   join aircraft_models m on m.id = a.model_id
  where m.business_rows > 0
 on conflict (flight_id, class) do nothing;
-
--- Viens atcelts lidojums, lai var redzēt, kā tas izskatās (pēc 3 dienām VL301).
-update flights f
-   set status = 'cancelled'
-  from routes r
- where r.id = f.route_id
-   and r.flight_no = 'VL301'
-   and (f.departs_at at time zone 'Europe/Riga')::date = current_date + 3
-   and f.status = 'scheduled'
-   and not exists (select 1 from tickets t where t.flight_id = f.id);
+`;

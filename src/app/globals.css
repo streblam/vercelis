@@ -1,6 +1,70 @@
 @import "tailwindcss";
 
+/* VL Air: Baltijas nakts jūra (ink), lina papīrs (paper) un viens akcents: dzintars (amber). */
+
 @theme inline {
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-plex-sans);
+  --font-mono: var(--font-plex-mono);
+}
+
+@theme {
+  --color-paper: #f5f3ee;
+  --color-card: #ffffff;
+  --color-well: #f1eee8;
+
+  --color-ink: #0e2433;
+  --color-ink-2: #34495a;
+  --color-ink-3: #5a6c7b;
+  --color-ink-4: #98a5b0;
+
+  --color-line: rgb(14 36 51 / 0.1);
+  --color-line-strong: rgb(14 36 51 / 0.2);
+
+  --color-sea: #1d5a85;
+  --color-sea-soft: #e7f0f6;
+
+  --color-amber: #d4870f;
+  --color-amber-soft: #fcf1de;
+  --color-amber-ink: #8a4f06;
+
+  --color-ok: #2b7a4b;
+  --color-ok-soft: #e5f2ea;
+  --color-danger: #b42318;
+  --color-danger-soft: #fdecea;
+
+  --shadow-card: 0 0 0 1px rgb(14 36 51 / 0.08), 0 1px 2px rgb(14 36 51 / 0.05);
+  --shadow-raised: 0 0 0 1px rgb(14 36 51 / 0.08), 0 4px 12px -2px rgb(14 36 51 / 0.1), 0 16px 40px -12px rgb(14 36 51 / 0.18);
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+}
+
+@layer base {
+  html {
+    -webkit-font-smoothing: antialiased;
+    color-scheme: light;
+  }
+  body {
+    background: var(--color-paper);
+    color: var(--color-ink);
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-sea);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-amber-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

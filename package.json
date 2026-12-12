@@ -8,8 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "db:setup": "node --env-file=.env.local scripts/db-setup.mjs",
-    "import:flights": "node --env-file=.env.local scripts/import-aerodatabox.mjs",
-    "import:airports": "node --env-file=.env.local scripts/import-ourairports.mjs"
+    "sync": "node --env-file=.env.local scripts/sync.mjs"
   },
   "dependencies": {
     "next": "16.5.1",

@@ -67,3 +67,43 @@ export const FLIGHT_STATUS_LABEL = {
 
 export const WEEKDAYS = ["P", "O", "T", "C", "Pk", "S", "Sv"] as const;
 export const WEEKDAY_NAMES = ["pirmdiena", "otrdiena", "trešdiena", "ceturtdiena", "piektdiena", "sestdiena", "svētdiena"] as const;
+
+/** Datums YYYY-MM-DD + n dienas (bez laika joslām). */
+export function addDays(date: string, n: number): string {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Dienu skaits starp diviem YYYY-MM-DD datumiem. */
+export function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`)) / 86_400_000);
+}
+
+/** YYYY-MM-DD daļas kalendāram: { weekday: "pirmd.", day: "14", month: "dec." }. */
+export function dateParts(date: string) {
+  const d = new Date(`${date}T12:00:00Z`);
+  const fmt = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat("lv-LV", { timeZone: "UTC", ...o }).format(d);
+  return { weekday: fmt({ weekday: "short" }), day: fmt({ day: "numeric" }).replace(".", ""), month: fmt({ month: "short" }) };
+}
+
+/** YYYY-MM-DD → "pirmdiena, 14. decembris". */
+export function formatDateHeading(date: string): string {
+  return new Intl.DateTimeFormat("lv-LV", { timeZone: "UTC", weekday: "long", day: "numeric", month: "long" }).format(
+    new Date(`${date}T12:00:00Z`),
+  );
+}
+
+/** Minūtes → "2 h 50 min". */
+export function formatMinutes(minutes: number): string {
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return h === 0 ? `${m} min` : m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+/** "1 vieta", "2 vietas", "21 vieta" (latviešu valodas skaitļa forma). */
+export function plural(n: number, one: string, many: string): string {
+  return n % 10 === 1 && n % 100 !== 11 ? one : many;
+}
+
+export const SEARCH_DAYS = 60;

@@ -3,15 +3,18 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { getBooking } from "@/lib/flights";
-import { CLASS_LABEL, formatLongDay, formatPrice, maskEmail } from "@/lib/format";
+import { CLASS_LABEL, formatLongDay, formatPrice, maskEmail, plural } from "@/lib/format";
 import { FlightRoute } from "@/components/flight-route";
 import { StatusBadge } from "@/components/status-badge";
+import { link } from "@/components/ui";
 import { CancelForm } from "./cancel-form";
+
+export const metadata = { title: "Rezervācija" };
 
 export default function BookingPage({ params }: PageProps<"/bookings/[code]">) {
   return (
-    <main className="mx-auto w-full max-w-2xl px-4 py-8 sm:px-6 sm:py-12">
-      <Suspense fallback={<div aria-hidden className="h-[32rem] animate-pulse rounded-xl border border-zinc-200 bg-white" />}>
+    <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 sm:py-12">
+      <Suspense fallback={<div aria-hidden className="h-[36rem] animate-pulse rounded-2xl bg-card shadow-card" />}>
         <BookingDetails params={params} />
       </Suspense>
     </main>
@@ -28,88 +31,112 @@ async function BookingDetails({ params }: { params: PageProps<"/bookings/[code]"
 
   const f = b.flight;
   const cancelled = b.status === "cancelled";
+  const active = b.tickets.filter((t) => t.status === "active");
 
   return (
-    <article className="overflow-hidden rounded-xl border border-zinc-200 bg-white">
-      <div className={`border-b border-dashed border-zinc-300 px-6 py-5 ${cancelled ? "bg-zinc-100" : "bg-emerald-50"}`}>
-        <p className={`text-sm font-medium ${cancelled ? "text-zinc-600" : "text-emerald-800"}`}>
-          {cancelled ? "Rezervācija atcelta" : "✓ Rezervācija apstiprināta"}
-        </p>
-        <h1 className="mt-1 text-2xl font-semibold tracking-tight">
-          {f.origin_city} → {f.destination_city}
-        </h1>
+    <>
+      {/* Statuss */}
+      <div className="mb-6 flex items-start gap-4">
+        <span
+          aria-hidden
+          className={`grid size-11 shrink-0 place-items-center rounded-full ${cancelled ? "bg-ink/5 text-ink-3" : "bg-ok-soft text-ok"}`}
+        >
+          {cancelled ? (
+            <svg viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><path d="m6 6 8 8M14 6l-8 8" /></svg>
+          ) : (
+            <svg viewBox="0 0 20 20" className="size-5" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d="m4.5 10.5 3.5 3.5 7.5-8" /></svg>
+          )}
+        </span>
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">
+            {cancelled ? "Rezervācija ir atcelta" : "Rezervācija apstiprināta"}
+          </h1>
+          <p className="mt-1 text-ink-3">
+            {cancelled
+              ? "Biļetes ir anulētas, vietas atbrīvotas un maksājums atgriezts."
+              : `Saglabā rezervācijas kodu: ar to vari atvērt šo lapu vēlāk sadaļā "Mana rezervācija".`}
+          </p>
+        </div>
       </div>
 
-      <div className="space-y-6 px-6 py-6">
-        <div className="flex flex-wrap items-end justify-between gap-4">
+      {/* Iekāpšanas karte */}
+      <article className={`overflow-hidden rounded-2xl bg-card shadow-raised ${cancelled ? "opacity-75" : ""}`}>
+        <header className="flex flex-wrap items-end justify-between gap-4 bg-ink px-6 py-5 text-white">
           <div>
-            <p className="text-xs font-medium uppercase tracking-wide text-zinc-500">Rezervācijas kods</p>
-            <p className={`mt-1 font-mono text-3xl font-semibold tracking-[0.2em] ${cancelled ? "text-zinc-400 line-through" : ""}`}>
+            <p className="text-xs font-medium tracking-[0.15em] text-white/60 uppercase">Rezervācijas kods</p>
+            <p className={`mt-1 font-mono text-3xl font-semibold tracking-[0.25em] ${cancelled ? "line-through decoration-2" : "text-amber"}`}>
               {b.code}
             </p>
           </div>
-          {!cancelled && <p className="text-sm text-zinc-500">Saglabā kodu: ar to vari atrast rezervāciju vēlāk.</p>}
+          <div className="text-right text-sm">
+            <p className="font-mono font-semibold">{f.flight_no}</p>
+            <p className="text-white/70 first-letter:uppercase">{formatLongDay(f.departs_at, f.origin_tz)}</p>
+          </div>
+        </header>
+
+        <div className="px-6 py-6">
+          {f.status !== "scheduled" && (
+            <p className="mb-4">
+              <StatusBadge status={f.status} />
+            </p>
+          )}
+          <FlightRoute {...f} size="lg" />
+          <p className="mt-4 text-sm text-ink-3">
+            {f.aircraft_model} · {f.aircraft_registration} · laiki lidostu vietējā laikā
+          </p>
         </div>
 
-        <div>
-          <p className="mb-3 flex flex-wrap items-center gap-2 text-sm text-zinc-500">
-            <span className="font-mono font-semibold text-zinc-800">{f.flight_no}</span>
-            <span>{formatLongDay(f.departs_at, f.origin_tz)}</span>
-            {f.status !== "scheduled" && <StatusBadge status={f.status} />}
-          </p>
-          <FlightRoute {...f} />
-          <p className="mt-2 text-xs text-zinc-500">
-            {f.aircraft_model} · {f.aircraft_registration}
-          </p>
+        {/* Perforācija */}
+        <div aria-hidden className="relative h-6">
+          <span className="absolute top-1/2 -left-3 size-6 -translate-y-1/2 rounded-full bg-paper shadow-[inset_-1px_0_0_rgb(14_36_51/0.08)]" />
+          <span className="absolute top-1/2 -right-3 size-6 -translate-y-1/2 rounded-full bg-paper shadow-[inset_1px_0_0_rgb(14_36_51/0.08)]" />
+          <span className="absolute inset-x-5 top-1/2 border-t-2 border-dashed border-line" />
         </div>
 
-        {/* Biļetes */}
-        <section aria-labelledby="tickets-title">
-          <h2 id="tickets-title" className="mb-2 text-sm font-semibold">
-            Biļetes ({b.tickets.length})
+        <section aria-labelledby="tickets-title" className="px-6 pt-2 pb-6">
+          <h2 id="tickets-title" className="mb-3 text-sm font-semibold">
+            {b.tickets.length} {plural(b.tickets.length, "biļete", "biļetes")}
           </h2>
-          <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200">
-            {b.tickets.map((t) => (
-              <li key={t.ticket_no} className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-0.5 px-4 py-3 text-sm">
-                <span className={`font-medium ${t.status === "cancelled" ? "text-zinc-400 line-through" : ""}`}>
-                  {t.passenger_name}
-                </span>
-                <span className="text-right font-mono text-lg font-semibold">{t.seat_no}</span>
-                <span className="text-xs text-zinc-500">
-                  Biļete Nr. <span className="font-mono">{t.ticket_no}</span>
-                  {t.status === "cancelled" && " · anulēta"}
-                </span>
-                <span className="text-right text-xs text-zinc-500">
-                  {CLASS_LABEL[t.class]} · {formatPrice(t.price_eur)}
-                </span>
-              </li>
-            ))}
+          <ul className="divide-y divide-line rounded-xl border border-line">
+            {b.tickets.map((t) => {
+              const voided = t.status === "cancelled";
+              return (
+                <li key={t.ticket_no} className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-0.5 px-4 py-3.5">
+                  <span className={`font-medium ${voided ? "text-ink-3 line-through" : ""}`}>{t.passenger_name}</span>
+                  <span className="row-span-2 text-right">
+                    <span className="block text-[0.6875rem] font-medium tracking-wider text-ink-3 uppercase">Vieta</span>
+                    <span className={`font-mono text-2xl font-semibold ${voided ? "text-ink-4" : ""}`}>{t.seat_no}</span>
+                  </span>
+                  <span className="text-xs text-ink-3">
+                    {CLASS_LABEL[t.class]} · {formatPrice(t.price_eur)} · biļete <span className="font-mono">{t.ticket_no}</span>
+                    {voided && " · anulēta"}
+                  </span>
+                </li>
+              );
+            })}
           </ul>
         </section>
 
-        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-zinc-200 pt-5 text-sm">
+        <dl className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-line bg-well/60 px-6 py-5 text-sm">
           <div>
-            <dt className="text-zinc-500">Kontaktpersona</dt>
+            <dt className="text-ink-3">Kontaktpersona</dt>
             <dd className="mt-0.5 font-medium">{b.user_name}</dd>
-            <dd className="text-zinc-500">{maskEmail(b.user_email)}</dd>
+            <dd className="text-ink-3">{maskEmail(b.user_email)}</dd>
           </div>
           <div className="text-right">
-            <dt className="text-zinc-500">Kopā</dt>
-            <dd className="mt-0.5 text-xl font-semibold tabular-nums">{formatPrice(b.total_eur)}</dd>
-            <dd className="text-xs text-zinc-500">
-              {b.payment_status === "refunded" ? "Atmaksāts" : "Apmaksāts"}
-              {b.payment_method === "demo" && " (simulēts maksājums)"}
-            </dd>
+            <dt className="text-ink-3">{b.payment_status === "refunded" ? "Atmaksāts" : "Samaksāts"}</dt>
+            <dd className="mt-0.5 text-2xl font-semibold tracking-tight tabular-nums">{formatPrice(b.total_eur)}</dd>
+            {b.payment_method === "demo" && <dd className="text-xs text-ink-3">simulēts maksājums</dd>}
           </div>
         </dl>
-      </div>
+      </article>
 
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t border-zinc-200 px-6 py-4">
-        <Link href="/" className="text-sm font-medium text-sky-700 hover:underline">
-          Meklēt vēl lidojumus
+      <div className="mt-6 flex flex-wrap items-start justify-between gap-4">
+        <Link href="/" className={`text-sm ${link}`}>
+          Meklēt citus lidojumus
         </Link>
-        {!cancelled && !f.departed && <CancelForm code={b.code} />}
+        {!cancelled && !f.departed && active.length > 0 && <CancelForm code={b.code} />}
       </div>
-    </article>
+    </>
   );
 }

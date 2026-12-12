@@ -1,7 +1,8 @@
-// Izveido tabulas un ieliek testa datus.
+// Izveido tabulas, ieliek demo datus (tikai tukšā datubāzē) un ģenerē lidojumus 60 dienām.
 // Palaišana: npm run db:setup   (nolasa .env.local)
 import postgres from "postgres";
 import { readFile } from "node:fs/promises";
+import { GENERATE_SQL } from "../src/lib/sync/generate-sql.mjs";
 
 const raw = process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRES_URL;
 if (!raw) {
@@ -14,11 +15,13 @@ url.searchParams.delete("supa");
 const sql = postgres(url.toString(), { prepare: false, max: 1, onnotice: () => {} });
 
 try {
-  for (const file of ["db/schema.sql", "db/seed.sql", "db/generate.sql"]) {
+  for (const file of ["db/schema.sql", "db/seed.sql"]) {
     const text = await readFile(new URL(`../${file}`, import.meta.url), "utf8");
     await sql.unsafe(text).simple();
     console.log(`✓ ${file}`);
   }
+  await sql.unsafe(GENERATE_SQL).simple();
+  console.log("✓ lidojumi un cenas 60 dienām (src/lib/sync/generate-sql.mjs)");
   const [counts] = await sql`
     select
       (select count(*) from airports)::int  as airports,

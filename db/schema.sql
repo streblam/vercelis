@@ -166,6 +166,20 @@ create table if not exists payments (
   created_at  timestamptz not null default now()
 );
 
+-- ── Sinhronizācija ─────────────────────────────────────────────────────────
+-- Katra datu sinhronizācija (poga lapas apakšā vai `npm run sync`) tiek pierakstīta.
+create table if not exists sync_runs (
+  id           serial primary key,
+  source       text not null check (source in ('aerodatabox', 'ourairports')),
+  status       text not null default 'running' check (status in ('running', 'success', 'error')),
+  started_at   timestamptz not null default now(),
+  finished_at  timestamptz,
+  message      text,
+  stats        jsonb
+);
+
+create index if not exists sync_runs_started_idx on sync_runs (started_at desc);
+
 -- ── Drošība ────────────────────────────────────────────────────────────────
 -- Supabase tabulas atver arī savam publiskajam API (anon atslēga). RLS bez politikām
 -- to aizver; Next.js serveris pieslēdzas kā datubāzes īpašnieks, uz kuru RLS neattiecas.
@@ -181,3 +195,4 @@ alter table users           enable row level security;
 alter table bookings        enable row level security;
 alter table tickets         enable row level security;
 alter table payments        enable row level security;
+alter table sync_runs       enable row level security;
