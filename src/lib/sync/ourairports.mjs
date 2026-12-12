@@ -1,32 +1,12 @@
-// Reisu tīkls no Rīgas ar reālām lidostām no OurAirports (https://ourairports.com, public domain).
-//
-// No OurAirports tiek ņemts: lidostas nosaukums, valsts un koordinātas.
-// No tām tiek aprēķināts: attālums → lidojuma ilgums, lidmašīnas tips un bāzes cena.
-// Galamērķu saraksts ir tipiski Rīgas lidostas galamērķi; izlidošanas laiki un dienas ir ģenerēti.
+// OurAirports avots (https://ourairports.com, public domain): reālas lidostas,
+// no kuru koordinātām tiek aprēķināts attālums → lidojuma ilgums, lidmašīnas tips un bāzes cena.
+// Galamērķi ir tipiski Rīgas lidostas galamērķi; izlidošanas laiki un dienas ir ģenerēti.
 // Atpakaļreiss izlido no galamērķa ~50 min pēc ielidošanas (vietējā laikā).
-//
-// Lietošana:
-//   npm run import:airports                          # kopsavilkums, datubāze netiek mainīta
-//   npm run import:airports -- --check               # izmēģina ierakstīšanu transakcijā un atceļ
-//   npm run import:airports -- --apply               # ieraksta datubāzē
-//   ... --delete-bookings                            # atļauj izdzēst esošās rezervācijas (vajag, ja tādas ir)
-//   ... --refresh                                    # lejupielādē OurAirports datus no jauna
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-import { writeNetwork } from "./lib/network.mjs";
-
-const args = process.argv.slice(2);
-const flag = (name) => args.includes(`--${name}`);
-const APPLY = flag("apply");
-const CHECK = flag("check");
-const DELETE_BOOKINGS = flag("delete-bookings");
-const REFRESH = flag("refresh");
-
-const HUB = { code: "RIX", city: "Rīga", tz: "Europe/Riga" };
+export const HUB = { code: "RIX", city: "Rīga", tz: "Europe/Riga" };
 
 // Galamērķi: IATA, pilsēta latviski, laika josla, reisi nedēļā (14 = divreiz dienā).
-const DESTINATIONS = [
+export const DESTINATIONS = [
   ["AMS", "Amsterdama", "Europe/Amsterdam", 14],
   ["ARN", "Stokholma", "Europe/Stockholm", 14],
   ["ATH", "Atēnas", "Europe/Athens", 3],
@@ -66,29 +46,17 @@ const MODELS = {
   long: { name: "Boeing 737-800", layout: "ABC-DEF", rows: 30, businessRows: 4 },
 };
 
-function fail(message) {
-  console.error(`✗ ${message}`);
-  process.exit(1);
-}
-
 // ── 1. OurAirports dati ──────────────────────────────────────────────────────
-const CSV_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv";
-const CSV_CACHE = new URL("../db/import/ourairports-airports.csv", import.meta.url);
-
-async function loadAirportsCsv() {
-  if (!REFRESH && existsSync(CSV_CACHE)) return readFile(CSV_CACHE, "utf8");
-  console.log(`Lejupielādēju ${CSV_URL} …`);
-  const res = await fetch(CSV_URL);
-  if (!res.ok) fail(`Neizdevās lejupielādēt OurAirports datus (${res.status}).`);
-  const text = await res.text();
-  await mkdir(new URL("../db/import/", import.meta.url), { recursive: true });
-  await writeFile(CSV_CACHE, text);
-  console.log(`✓ Saglabāts db/import/ourairports-airports.csv (${(text.length / 1e6).toFixed(1)} MB)`);
-  return text;
+export const CSV_URL = "https://davidmegginson.github.io/ourairports-data/airports.csv";
+/** Lejupielādē OurAirports lidostu CSV (~13 MB). */
+export async function fetchOurAirportsCsv() {
+  const res = await fetch(CSV_URL, { cache: "no-store" });
+  if (!res.ok) throw new Error(`Neizdevās lejupielādēt OurAirports datus (HTTP ${res.status}).`);
+  return res.text();
 }
 
 /** Vienkāršs CSV parsētājs (OurAirports laukus liek pēdiņās; pēdiņas iekšā dubultotas). */
-function parseCsv(text) {
+export function parseCsv(text) {
   const rows = [];
   let row = [];
   let field = "";
@@ -157,11 +125,12 @@ const hhmm = (minutes) => `${String(Math.floor(minutes / 60) % 24).padStart(2, "
 // ── 3. Tīkla izveide ─────────────────────────────────────────────────────────
 const countryLv = new Intl.DisplayNames(["lv"], { type: "region" });
 
-function buildNetwork(airportRows) {
+/** OurAirports CSV rindas → reisu tīkls no Rīgas (skat. network.mjs formātu). */
+export function buildNetwork(airportRows) {
   const byIata = new Map(airportRows.filter((a) => a.iata_code).map((a) => [a.iata_code, a]));
   const toAirport = (code, city, tz) => {
     const a = byIata.get(code);
-    if (!a) fail(`OurAirports datos nav lidostas ${code}.`);
+    if (!a) throw new Error(`OurAirports datos nav lidostas ${code}.`);
     return {
       code,
       name: a.name,
@@ -217,25 +186,8 @@ function buildNetwork(airportRows) {
   return { airports, routes, schedules, models: Object.values(MODELS) };
 }
 
-// ── Palaišana ────────────────────────────────────────────────────────────────
-const rows = parseCsv(await loadAirportsCsv());
-const data = buildNetwork(rows);
-
-console.log(`
-Kopsavilkums:
-  OurAirports lidostas failā: ${rows.length}
-  galamērķi no Rīgas: ${DESTINATIONS.length}   reisi: ${data.routes.length}   laika tabulas ieraksti: ${data.schedules.length}
-`);
-console.log("  Reiss  Maršruts                    Attālums  Ilgums     Cena  Lidmašīna        Laiks (vietējais)");
-for (const r of data.routes.filter((r) => r.origin === HUB.code)) {
-  const dest = data.airports.find((a) => a.code === r.destination);
-  const km = r.source_ref.match(/(\d+) km/)[1];
-  const out = data.schedules.filter((s) => s.origin === HUB.code && s.destination === r.destination);
-  const back = data.schedules.filter((s) => s.destination === HUB.code && s.origin === r.destination);
-  console.log(
-    `  ${r.flight_no}  ${`Rīga → ${dest.city}`.padEnd(26)}  ${km.padStart(5)} km  ${`${Math.floor(r.duration / 60)} h ${String(r.duration % 60).padStart(2, "0")}`.padEnd(9)}  ${String(r.base_price).padStart(3)} €  ${out[0].aircraft.name.padEnd(15)}  ${out.map((s) => s.time).join(", ")} → atpakaļ ${back.map((s) => s.time).join(", ")}`,
-  );
+/** Pilna OurAirports sinhronizācija: lejupielāde → tīkls. */
+export async function loadOurAirports({ csv } = {}) {
+  const rows = parseCsv(csv ?? (await fetchOurAirportsCsv()));
+  return { network: buildNetwork(rows), meta: { airportsInFile: rows.length, destinations: DESTINATIONS.length } };
 }
-
-if (APPLY || CHECK) await writeNetwork(data, { rollback: CHECK && !APPLY, deleteBookings: DELETE_BOOKINGS });
-else console.log("\nDatubāze nav mainīta. Lai ierakstītu, pievieno --apply (vai --check, lai tikai izmēģinātu).");

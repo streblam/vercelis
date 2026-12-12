@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useState } from "react";
+import { button, field } from "@/components/ui";
 import { cancelBooking, type CancelState } from "./actions";
 
 export function CancelForm({ code }: { code: string }) {
@@ -12,7 +13,7 @@ export function CancelForm({ code }: { code: string }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="text-sm font-medium text-red-700 hover:underline"
+        className={`${button.ghost} -mr-3 text-danger hover:bg-danger-soft hover:text-danger`}
       >
         Atcelt rezervāciju
       </button>
@@ -20,13 +21,13 @@ export function CancelForm({ code }: { code: string }) {
   }
 
   return (
-    <form action={formAction} className="w-full space-y-3 rounded-lg border border-red-200 bg-red-50 p-4">
-      <p className="text-sm text-red-900">
+    <form action={formAction} className="w-full space-y-4 rounded-2xl border border-danger/20 bg-danger-soft/60 p-5">
+      <p className="text-sm text-ink-2">
         Atceļot rezervāciju <span className="font-mono font-semibold">{code}</span>, visas tās biļetes tiks anulētas,
         vietas atbrīvotas un maksājums atgriezts. To nevar atsaukt.
       </p>
       <div>
-        <label htmlFor="cancel-email" className="text-sm font-medium text-red-900">
+        <label htmlFor="cancel-email" className="text-sm font-medium text-ink-2">
           Apstiprini ar rezervācijas e-pastu
         </label>
         <input
@@ -37,21 +38,21 @@ export function CancelForm({ code }: { code: string }) {
           autoComplete="email"
           aria-invalid={Boolean(state.error)}
           aria-describedby={state.error ? "cancel-error" : undefined}
-          className="mt-1 block w-full rounded-lg border border-red-300 bg-white px-3 py-2 text-base focus:border-red-600 focus:outline-2 focus:outline-red-600/30"
+          className={`${field} bg-card sm:max-w-sm`}
         />
         {state.error && (
-          <p id="cancel-error" role="alert" className="mt-1 text-sm text-red-800">{state.error}</p>
+          <p id="cancel-error" role="alert" className="mt-1.5 text-sm text-danger">{state.error}</p>
         )}
       </div>
       <div className="flex flex-wrap gap-3">
         <button
           type="submit"
           disabled={pending}
-          className="rounded-lg bg-red-700 px-4 py-2 text-sm font-medium text-white hover:bg-red-800 disabled:bg-red-300"
+          className={button.danger}
         >
           {pending ? "Atceļ…" : `Atcelt rezervāciju ${code}`}
         </button>
-        <button type="button" onClick={() => setOpen(false)} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-white">
+        <button type="button" onClick={() => setOpen(false)} className={`${button.ghost} h-10`}>
           Paturēt rezervāciju
         </button>
       </div>

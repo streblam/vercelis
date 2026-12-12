@@ -1,55 +1,8 @@
-// Reālo lidojumu saraksta imports no AeroDataBox (https://aerodatabox.com) uz mūsu datubāzi.
-//
-// Skripts paņem vienas lidostas (pēc noklusējuma RIX) reālos izlidojošos un ielidojošos reisus
-// vairākām dienām, no tiem izveido "VL Air" reisus (routes), laika tabulu (schedules),
-// lidmašīnu modeļus un lidostas, un tad ģenerē konkrētus lidojumus un cenas (db/generate.sql).
+// AeroDataBox avots (https://aerodatabox.com): reālais lidostas lidojumu saraksts.
+// Vajag API atslēgu (AERODATABOX_API_KEY no API.market vai RapidAPI).
 // Reālo aviokompāniju nosaukumi un reisu numuri lapā netiek rādīti: tie tiek saglabāti
-// tikai kolonnā routes.source_ref atsaucei. Cenas tiek aprēķinātas (reālu cenu avota nav).
-//
-// Lietošana:
-//   npm run import:flights                       # ielādē no API, saglabā kešu, parāda kopsavilkumu (DB nemaina)
-//   npm run import:flights -- --apply            # ... un ieraksta datubāzē
-//   npm run import:flights -- --from-cache       # izmanto iepriekš saglabātos datus (API netiek saukts)
-//   npm run import:flights -- --check            # izmēģina ierakstīšanu transakcijā un atceļ (DB nemaina)
-//
-// Citas opcijas:
-//   --airport RIX          lidostas IATA kods
-//   --days 7               cik dienas paņemt (katra diena = 2 pieprasījumi × 2 vienības)
-//   --delete-bookings      atļauj izdzēst esošās rezervācijas, biļetes un maksājumus (vajag, ja tādas ir)
-//
-// Vides mainīgie (.env.local):
-//   AERODATABOX_API_KEY    atslēga no API.market (vai RapidAPI)
-//   AERODATABOX_PROVIDER   "apimarket" (noklusējums) vai "rapidapi"
-//   POSTGRES_URL_NON_POOLING / POSTGRES_URL
+// tikai routes.source_ref atsaucei. Cenas tiek aprēķinātas (reālu cenu avota nav).
 
-import { writeNetwork } from "./lib/network.mjs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
-
-// ── Argumenti ────────────────────────────────────────────────────────────────
-const args = process.argv.slice(2);
-const flag = (name) => args.includes(`--${name}`);
-const option = (name, fallback) => {
-  const i = args.indexOf(`--${name}`);
-  return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
-};
-
-const AIRPORT = option("airport", "RIX").toUpperCase();
-const DAYS = Math.min(Math.max(parseInt(option("days", "7"), 10) || 7, 1), 14);
-const APPLY = flag("apply");
-const CHECK = flag("check");
-const FROM_CACHE = flag("from-cache");
-const DELETE_BOOKINGS = flag("delete-bookings");
-const CACHE_FILE = new URL(`../db/import/aerodatabox-${AIRPORT}.json`, import.meta.url);
-
-if (!/^[A-Z]{3}$/.test(AIRPORT)) fail("--airport jābūt 3 burtu IATA kodam, piem. RIX.");
-
-function fail(message) {
-  console.error(`✗ ${message}`);
-  process.exit(1);
-}
-
-// ── 1. Datu ielāde (API vai kešs) ────────────────────────────────────────────
 const PROVIDERS = {
   apimarket: {
     base: "https://prod.api.market/api/v1/aedbx/aerodatabox",
@@ -69,7 +22,7 @@ function localDate(tz, offsetDays) {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(d);
 }
 
-async function fetchWindow(provider, key, from, to) {
+async function fetchWindow(provider, key, airport, from, to, log) {
   const query = new URLSearchParams({
     direction: "Both",
     withLeg: "true", // katram reisam abas lidostas un abi laiki
@@ -79,65 +32,50 @@ async function fetchWindow(provider, key, from, to) {
     withPrivate: "false",
     withLocation: "false",
   });
-  const url = `${provider.base}/flights/airports/iata/${AIRPORT}/${from}/${to}?${query}`;
+  const url = `${provider.base}/flights/airports/iata/${airport}/${from}/${to}?${query}`;
 
   for (let attempt = 1; attempt <= 4; attempt++) {
-    const res = await fetch(url, { headers: { ...provider.headers(key), accept: "application/json" } });
+    const res = await fetch(url, { headers: { ...provider.headers(key), accept: "application/json" }, cache: "no-store" });
     if (res.status === 204) return { departures: [], arrivals: [] }; // šajā logā reisu nav
     if (res.ok) return res.json();
     if (res.status === 429 && attempt < 4) {
-      console.log(`  … pārāk daudz pieprasījumu, gaidu ${attempt * 2} s`);
+      log(`… pārāk daudz pieprasījumu, gaidu ${attempt * 2} s`);
       await sleep(attempt * 2000);
       continue;
     }
     const body = (await res.text()).slice(0, 300);
     if (res.status === 401 || res.status === 403) {
-      fail(`API atslēga netika pieņemta (${res.status}). Pārbaudi AERODATABOX_API_KEY un vai esi abonējis AeroDataBox plānu.\n  ${body}`);
+      throw new Error(`AeroDataBox nepieņēma API atslēgu (HTTP ${res.status}). Pārbaudi AERODATABOX_API_KEY un vai plāns ir abonēts.`);
     }
-    fail(`API kļūda ${res.status} (${from} – ${to}): ${body}`);
+    throw new Error(`AeroDataBox kļūda ${res.status} (${from} – ${to}): ${body}`);
   }
+  throw new Error("AeroDataBox: pārāk daudz pieprasījumu. Pamēģini pēc minūtes.");
 }
 
-async function loadFromApi() {
-  const key = process.env.AERODATABOX_API_KEY;
-  if (!key) fail("Nav AERODATABOX_API_KEY. Ieliec to .env.local vai Vercel un palaid `vercel env pull .env.local`.");
-  const providerName = (process.env.AERODATABOX_PROVIDER || "apimarket").toLowerCase();
-  const provider = PROVIDERS[providerName];
-  if (!provider) fail(`Nezināms AERODATABOX_PROVIDER "${providerName}" (der: apimarket, rapidapi).`);
-
-  // Lidostas laika joslu vēl nezinām, tāpēc dienas skaitām pēc Rīgas laika (Eiropai pietiekami precīzi).
+/**
+ * Ielādē lidostas reālos izlidojošos un ielidojošos reisus `days` dienām, sākot ar rītdienu.
+ * Katra diena = 2 pieprasījumi (12 h logi) × 2 API vienības; bezmaksas plānā 1 pieprasījums sekundē.
+ */
+export async function fetchAerodatabox({ key, provider: providerName = "apimarket", airport = "RIX", days = 7, log = () => {} }) {
+  if (!key) throw new Error("Nav AERODATABOX_API_KEY.");
+  const provider = PROVIDERS[providerName.toLowerCase()];
+  if (!provider) throw new Error(`Nezināms AERODATABOX_PROVIDER "${providerName}" (der: apimarket, rapidapi).`);
   const windows = [];
-  for (let day = 1; day <= DAYS; day++) {
-    const date = localDate("Europe/Riga", day); // sākam ar rītdienu: šodienas reisi daļēji jau notikuši
+  for (let day = 1; day <= days; day++) {
+    const date = localDate("Europe/Riga", day);
     windows.push([`${date}T00:00`, `${date}T11:59`], [`${date}T12:00`, `${date}T23:59`]);
   }
-  console.log(`Ielādēju ${AIRPORT} reisus ${DAYS} dienām: ${windows.length} pieprasījumi (~${windows.length * 2} API vienības)…`);
-
+  log(`Ielādēju ${airport} reisus ${days} dienām: ${windows.length} pieprasījumi (~${windows.length * 2} API vienības)…`);
   const flights = [];
   for (const [i, [from, to]] of windows.entries()) {
-    const data = await fetchWindow(provider, key, from, to);
+    const data = await fetchWindow(provider, key, airport, from, to, log);
     const batch = [...(data.departures ?? []), ...(data.arrivals ?? [])];
     flights.push(...batch);
-    console.log(`  ${i + 1}/${windows.length}  ${from} – ${to.slice(11)}  ${batch.length} reisi`);
-    if (i < windows.length - 1) await sleep(1100); // bezmaksas plānā: 1 pieprasījums sekundē
+    log(`  ${i + 1}/${windows.length}  ${from} – ${to.slice(11)}  ${batch.length} reisi`);
+    if (i < windows.length - 1) await sleep(1100);
   }
-
-  // Kešs: atkārtotai palaišanai bez API vienību tērēšanas. db/import/ ir .gitignore,
-  // jo AeroDataBox noteikumi neļauj datus tālāk izplatīt.
-  await mkdir(new URL("../db/import/", import.meta.url), { recursive: true });
-  await writeFile(CACHE_FILE, JSON.stringify({ airport: AIRPORT, fetchedAt: new Date().toISOString(), days: DAYS, flights }, null, 2));
-  console.log(`✓ Saglabāts kešs: db/import/aerodatabox-${AIRPORT}.json`);
   return flights;
 }
-
-async function loadFromCache() {
-  if (!existsSync(CACHE_FILE)) fail(`Nav keša faila db/import/aerodatabox-${AIRPORT}.json. Palaid bez --from-cache.`);
-  const cache = JSON.parse(await readFile(CACHE_FILE, "utf8"));
-  console.log(`Izmantoju kešu no ${cache.fetchedAt} (${cache.flights.length} ieraksti, ${cache.days} dienas).`);
-  return cache.flights;
-}
-
-// ── 2. Pārveidošana mūsu modelī ──────────────────────────────────────────────
 
 // Zināmie lidmašīnu tipi: sēdvietu izkārtojums ("-" ir eja), rindas, biznesa klases rindas.
 // Skaitļi ir tipiski, ne konkrētas aviokompānijas konfigurācija.
@@ -191,7 +129,8 @@ function splitLocal(local) {
 const parseUtc = (utc) => Date.parse(String(utc).replace(" ", "T"));
 const isoDow = (date) => ((new Date(`${date}T00:00:00Z`).getUTCDay() + 6) % 7) + 1; // 1 = pirmdiena
 
-function transform(rawFlights) {
+/** AeroDataBox reisi → reisu tīkls (skat. network.mjs formātu). */
+export function transform(rawFlights, AIRPORT = "RIX") {
   const airports = new Map(); // IATA → { code, name, city, country, tz }
   const skipped = { noAirport: 0, noTime: 0, duplicate: 0 };
   const seen = new Set();
@@ -280,24 +219,9 @@ function transform(rawFlights) {
   return { airports: [...airports.values()], routes: [...routeMap.values()], schedules: [...schedules.values()], models: [...models.values()], skipped, legs: legs.length };
 }
 
-// ── Palaišana ────────────────────────────────────────────────────────────────
-const rawFlights = FROM_CACHE ? await loadFromCache() : await loadFromApi();
-const data = transform(rawFlights);
-
-const fromHub = data.routes.filter((r) => r.origin === AIRPORT).length;
-console.log(`
-Kopsavilkums (${AIRPORT}):
-  reisi no API (bez dublikātiem): ${data.legs}   izlaisti: ${JSON.stringify(data.skipped)}
-  lidostas: ${data.airports.length}
-  VL Air reisi: ${data.routes.length} (${fromHub} no ${AIRPORT}, ${data.routes.length - fromHub} uz ${AIRPORT})
-  laika tabulas ieraksti: ${data.schedules.length}
-  lidmašīnu modeļi: ${data.models.map((m) => m.name).join(", ")}
-Piemēri:`);
-for (const r of data.routes.slice(0, 6)) {
-  const a = (code) => data.airports.find((x) => x.code === code)?.city ?? code;
-  console.log(`  ${r.flight_no}  ${a(r.origin)} → ${a(r.destination)}  ${Math.floor(r.duration / 60)} h ${r.duration % 60} min  ${r.base_price} €`);
+/** Pilna AeroDataBox sinhronizācija: API → tīkls. */
+export async function loadAerodatabox({ key, provider, airport = "RIX", days = 7, flights, log } = {}) {
+  const raw = flights ?? (await fetchAerodatabox({ key, provider, airport, days, log }));
+  const network = transform(raw, airport);
+  return { network, raw, meta: { flightsFromApi: network.legs, skipped: network.skipped, days } };
 }
-
-if (data.routes.length === 0) fail("Nav neviena reisa, ko importēt.");
-if (APPLY || CHECK) await writeNetwork(data, { rollback: CHECK && !APPLY, deleteBookings: DELETE_BOOKINGS });
-else console.log("\nDatubāze nav mainīta. Lai ierakstītu, pievieno --apply (vai --check, lai tikai izmēģinātu).");

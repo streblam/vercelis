@@ -5,8 +5,10 @@ Klases darbs: Next.js 16 (App Router) + Postgres (Supabase), izvietots Vercel.
 
 ## Iespējas
 
-- Lidojumu meklēšana pēc maršruta un datuma, laiki katras lidostas vietējā laikā
-- Laika tabula (`/timetable`): kurās dienās un cikos lido katrs reiss
+- Lidojumu meklēšana pēc maršruta un datuma ar cenu kalendāru (zemākā cena katrā dienā, lētākā diena iezīmēta)
+- Galamērķu saraksts ar zemāko cenu un izlidojumu tablo sākumlapā; laiki katras lidostas vietējā laikā
+- Laika tabula (`/timetable`): reisi pa galamērķiem, meklēšana pēc pilsētas, koda vai reisa numura
+- Datu sinhronizācija ar pogu lapas apakšā (vai `npm run sync`): rezervācijas netiek dzēstas
 - Sēdvietu karte pēc lidmašīnas modeļa, līdz 6 biļetēm vienā rezervācijā
 - Rezervācijas apstiprinājums ar kodu, meklēšana pēc koda, atcelšana ar e-pasta apstiprinājumu
 - Vienu vietu nevar pārdot divreiz: to nodrošina datubāzes unikālais indekss
@@ -27,55 +29,50 @@ Shēma: [`db/schema.sql`](db/schema.sql).
 | Rezervācija | `bookings` |
 | Biļete | `tickets` (cena iesaldēta pirkšanas brīdī) |
 | Maksājums | `payments` (simulēts) |
+| Sinhronizācija | `sync_runs` (katra datu atjaunināšana un tās rezultāts) |
 
 ## Palaišana lokāli
 
 ```bash
 npm install
 vercel env pull .env.local   # datubāzes savienojums no Vercel projekta
-npm run db:setup             # tabulas + demo dati (tikai tukšai DB) + lidojumi 30 dienas uz priekšu
+npm run db:setup             # tabulas + demo dati (tikai tukšai DB) + lidojumi 60 dienas uz priekšu
 npm run dev
 ```
 
 `npm run db:setup` var palaist atkārtoti: tas neko nedublē un pagarina lidojumu sarakstu.
 
-## Reālās lidostas (OurAirports): pašlaik izmantotie dati
+## Datu sinhronizācija
 
-Datubāzē pašlaik ir tīkls no Rīgas uz 27 galamērķiem ar reālām lidostām no
-[OurAirports](https://ourairports.com/data/) (public domain): nosaukums, valsts un koordinātas.
-No attāluma tiek aprēķināts lidojuma ilgums, lidmašīnas tips (ATR 72 / A220 / 737) un bāzes cena.
-Galamērķi ir tipiski Rīgas lidostas galamērķi; izlidošanas laiki un dienas ir ģenerēti,
-atpakaļreiss izlido ~50 min pēc ielidošanas galamērķa vietējā laikā.
-Galamērķu saraksts: `DESTINATIONS` failā [`scripts/import-ourairports.mjs`](scripts/import-ourairports.mjs).
+Poga **"Sinhronizēt datus"** lapas apakšā (vai `npm run sync` terminālī) ielādē datus no avota un atjaunina
+reisus, laika tabulu, lidojumus (60 dienas uz priekšu) un cenas. Kods: [`src/lib/sync/`](src/lib/sync/).
+
+- **Rezervācijas netiek dzēstas.** Maršruts tiek atpazīts pēc lidostu pāra, tāpēc reisa numurs nemainās;
+  lidojumi, kuros ir biļetes, paliek, pat ja reiss vairs nelido.
+- Viss notiek vienā transakcijā: kļūdas gadījumā datubāze netiek mainīta.
+- Katra sinhronizācija tiek pierakstīta tabulā `sync_runs`; starp sinhronizācijām ir 60 s pauze.
+- Avots tiek izvēlēts automātiski: **AeroDataBox**, ja ir iestatīts `AERODATABOX_API_KEY`, citādi **OurAirports**.
 
 ```bash
-npm run import:airports                                # kopsavilkums, datubāze netiek mainīta
-npm run import:airports -- --check                     # izmēģina transakcijā un atceļ
-npm run import:airports -- --apply --delete-bookings   # aizvieto reisus datubāzē
+npm run sync                           # automātiski izvēlētais avots
+npm run sync -- --source ourairports   # konkrēts avots
+npm run sync -- --check                # izmēģina transakcijā un atceļ
+npm run sync -- --cache                # izmanto iepriekš lejupielādētos datus no db/import/
 ```
 
-Reģistrācija nav vajadzīga. OurAirports fails (~13 MB) tiek saglabāts `db/import/`; `--refresh` lejupielādē no jauna.
+### OurAirports (noklusējums, atslēga nav vajadzīga)
 
-## Reālie lidojumu dati (AeroDataBox, nav obligāti)
+Reālas lidostas no [OurAirports](https://ourairports.com/data/) (public domain): nosaukums, valsts un koordinātas.
+No attāluma tiek aprēķināts lidojuma ilgums, lidmašīnas tips (ATR 72 / A220 / 737) un bāzes cena.
+Galamērķi ir tipiski Rīgas lidostas galamērķi (`DESTINATIONS` failā
+[`src/lib/sync/ourairports.mjs`](src/lib/sync/ourairports.mjs)); izlidošanas laiki un dienas ir ģenerēti.
 
-Ja vajag arī reālus izlidošanas laikus, tīklu var aizstāt ar reāliem Rīgas lidostas reisiem: maršruti, izlidošanas laiki,
-nedēļas dienas un lidmašīnu tipi. Aviokompānija lapā paliek "VL Air", un cenas tiek aprēķinātas,
-jo reālu biļešu cenu bezmaksas avota nav.
+### AeroDataBox (reāls lidojumu saraksts, vajag atslēgu)
 
 1. Reģistrējies [API.market](https://api.market/store/aedbx/aerodatabox) un abonē AeroDataBox bezmaksas plānu.
-2. Ieliec atslēgu `.env.local`: `AERODATABOX_API_KEY=...`
-   (vai pievieno to Vercel projektam un palaid `vercel env pull .env.local`).
-3. Ielādē datus un apskati kopsavilkumu (datubāze netiek mainīta):
+2. Ieliec atslēgu `.env.local` un Vercel projekta vides mainīgajos: `AERODATABOX_API_KEY=...`
+   (nav obligāti: `AERODATABOX_PROVIDER=rapidapi`, `AERODATABOX_DAYS=7`).
+3. Nospied "Sinhronizēt datus" vai palaid `npm run sync`. 7 dienas = 14 pieprasījumi ≈ 28 API vienības.
 
-   ```bash
-   npm run import:flights
-   ```
-
-   7 dienas = 14 pieprasījumi ≈ 28 API vienības (bezmaksas plānā ir ~400).
-   Dati tiek saglabāti `db/import/` (nav git repozitorijā), tāpēc atkārtoti var izmantot `--from-cache`.
-4. Izmēģini ierakstīšanu bez izmaiņām: `npm run import:flights -- --from-cache --check`
-5. Ieraksti datubāzē: `npm run import:flights -- --from-cache --apply`.
-   Imports aizvieto visus reisus un lidojumus, tāpēc, ja datubāzē jau ir rezervācijas,
-   tas jāapstiprina ar `--delete-bookings`.
-
-Opcijas: `--airport RIX`, `--days 7` (1–14).
+Reālo aviokompāniju nosaukumi un reisu numuri lapā netiek rādīti (tikai `routes.source_ref`), un dati netiek
+glabāti git repozitorijā (`db/import/` ir `.gitignore`), jo AeroDataBox noteikumi neļauj tos izplatīt.

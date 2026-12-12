@@ -1,4 +1,6 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
+import { button, card, field, label, link } from "@/components/ui";
 
 export const metadata = { title: "Mana rezervācija" };
 
@@ -10,13 +12,13 @@ async function findBooking(formData: FormData) {
 
 export default function FindBookingPage() {
   return (
-    <main className="mx-auto w-full max-w-md px-4 py-10 sm:px-6 sm:py-14">
-      <h1 className="text-2xl font-semibold tracking-tight">Mana rezervācija</h1>
-      <p className="mt-2 text-zinc-600">Ievadi 6 zīmju rezervācijas kodu no apstiprinājuma lapas.</p>
-      <form action={findBooking} className="mt-6 rounded-xl border border-zinc-200 bg-white p-5">
-        <label htmlFor="code" className="text-sm font-medium text-zinc-700">
-          Rezervācijas kods
-        </label>
+    <main className="mx-auto w-full max-w-md flex-1 px-4 py-12 sm:px-6 sm:py-16">
+      <h1 className="text-3xl font-semibold tracking-tight">Mana rezervācija</h1>
+      <p className="mt-2 text-ink-3">
+        Ievadi 6 zīmju rezervācijas kodu no apstiprinājuma lapas, lai apskatītu biļetes vai atceltu rezervāciju.
+      </p>
+      <form action={findBooking} className={`${card} mt-8 p-5 sm:p-6`}>
+        <label htmlFor="code" className={label}>Rezervācijas kods</label>
         <input
           id="code"
           name="code"
@@ -24,18 +26,20 @@ export default function FindBookingPage() {
           minLength={6}
           maxLength={6}
           pattern="[A-Za-z0-9]{6}"
+          title="6 burti vai cipari, piem. K7Q2XD"
           autoComplete="off"
+          autoCapitalize="characters"
           spellCheck={false}
-          placeholder="piem. K7Q2XD"
-          className="mt-1 block w-full rounded-lg border border-zinc-300 px-3 py-2 font-mono text-lg uppercase tracking-widest focus:border-sky-600 focus:outline-2 focus:outline-sky-600/30"
+          aria-describedby="code-hint"
+          className={`${field} h-14 text-center font-mono text-2xl font-semibold tracking-[0.35em] uppercase`}
         />
-        <button
-          type="submit"
-          className="mt-4 w-full rounded-lg bg-zinc-900 px-5 py-2.5 font-medium text-white hover:bg-zinc-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
-        >
-          Atrast rezervāciju
-        </button>
+        <p id="code-hint" className="mt-1.5 text-xs text-ink-3">6 burti vai cipari, piemēram K7Q2XD</p>
+        <button type="submit" className={`${button.primary} mt-5 w-full`}>Atrast rezervāciju</button>
       </form>
+      <p className="mt-6 text-center text-sm text-ink-3">
+        Vēl nav rezervācijas?{" "}
+        <Link href="/" className={link}>Meklēt lidojumus</Link>
+      </p>
     </main>
   );
 }

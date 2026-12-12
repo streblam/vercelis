@@ -110,18 +110,90 @@ export async function searchFlights(filters: {
   origin?: string;
   destination?: string;
   date?: string;
+  sort?: "time" | "price";
   limit?: number;
 }): Promise<FlightSummary[]> {
-  const { origin, destination, date, limit = 30 } = filters;
+  const { origin, destination, date, sort = "time", limit = 200 } = filters;
   return sql<FlightSummary[]>`
-    ${flightSelect()}
-     where f.departs_at > now()
-       ${origin ? sql`and r.origin = ${origin}` : sql``}
-       ${destination ? sql`and r.destination = ${destination}` : sql``}
-       ${date ? sql`and (f.departs_at at time zone o.tz)::date = ${date}::date` : sql``}
-     order by f.departs_at
+    select * from (
+      ${flightSelect()}
+       where f.departs_at > now()
+         ${origin ? sql`and r.origin = ${origin}` : sql``}
+         ${destination ? sql`and r.destination = ${destination}` : sql``}
+         ${date ? sql`and (f.departs_at at time zone o.tz)::date = ${date}::date` : sql``}
+    ) x
+     order by ${sort === "price" ? sql`(x.status = 'cancelled'), x.price_from nulls last, x.departs_at` : sql`x.departs_at`}
      limit ${limit}
   `;
+}
+
+export type CalendarDay = { date: string; min_price: string | null; flights: number };
+
+/** Zemākā cena un lidojumu skaits katrai dienai (izlidošanas lidostas vietējā laikā). */
+export async function getFareCalendar(filters: {
+  origin?: string;
+  destination?: string;
+  start: string;
+  days: number;
+}): Promise<CalendarDay[]> {
+  const { origin, destination, start, days } = filters;
+  const rows = await sql<CalendarDay[]>`
+    with fl as (
+      select (f.departs_at at time zone o.tz)::date as day,
+             (select min(x.price_eur) from fares x where x.flight_id = f.id) as price
+        from flights f
+        join routes r   on r.id = f.route_id
+        join airports o on o.code = r.origin
+       where f.departs_at > now()
+         and f.status <> 'cancelled'
+         ${origin ? sql`and r.origin = ${origin}` : sql``}
+         ${destination ? sql`and r.destination = ${destination}` : sql``}
+         and (f.departs_at at time zone o.tz)::date between ${start}::date and ${start}::date + ${days - 1}::int
+    )
+    select to_char(d, 'YYYY-MM-DD') as date, min(fl.price) as min_price, count(fl.day)::int as flights
+      from generate_series(${start}::date, ${start}::date + ${days - 1}::int, interval '1 day') as d
+      left join fl on fl.day = d::date
+     group by d
+     order by d
+  `;
+  return [...rows];
+}
+
+export type Destination = {
+  code: string;
+  city: string;
+  country: string;
+  duration_minutes: number;
+  flights_per_week: number;
+  min_price: string | null;
+};
+
+/** Galamērķi no lidostas ar zemāko nākotnes cenu un reisu skaitu nedēļā. */
+export async function getDestinations(origin: string): Promise<Destination[]> {
+  const rows = await sql<Destination[]>`
+    select r.destination as code, d.city, d.country,
+           (extract(epoch from r.duration) / 60)::int as duration_minutes,
+           coalesce((select sum(cardinality(s.days_of_week)) from schedules s where s.route_id = r.id), 0)::int as flights_per_week,
+           (select min(x.price_eur)
+              from flights f join fares x on x.flight_id = f.id
+             where f.route_id = r.id and f.departs_at > now() and f.status <> 'cancelled') as min_price
+      from routes r
+      join airports d on d.code = r.destination
+     where r.origin = ${origin}
+     order by d.city
+  `;
+  return [...rows];
+}
+
+/** Kurp var aizlidot no katras lidostas (meklēšanas formai). */
+export async function getConnections(): Promise<Record<string, string[]>> {
+  const rows = await sql<{ origin: string; destinations: string[] }[]>`
+    select origin, array_agg(destination order by destination) as destinations
+      from routes
+     where exists (select 1 from schedules s where s.route_id = routes.id)
+     group by origin
+  `;
+  return Object.fromEntries(rows.map((r) => [r.origin.trim(), r.destinations.map((d) => d.trim())]));
 }
 
 export async function getFlight(id: number): Promise<FlightDetails | null> {
@@ -200,4 +272,28 @@ export async function getBooking(code: string): Promise<BookingDetails | null> {
   const { flight_id: _flightId, ...booking } = b;
   void _flightId;
   return { ...booking, flight, tickets: [...tickets] };
+}
+
+export type SyncStatus = {
+  source: "aerodatabox" | "ourairports";
+  status: "running" | "success" | "error";
+  message: string | null;
+  seconds_ago: number;
+  last_success_seconds_ago: number | null;
+  last_success_source: "aerodatabox" | "ourairports" | null;
+};
+
+/** Pēdējā datu sinhronizācija (lapas apakšai). */
+export async function getSyncStatus(): Promise<SyncStatus | null> {
+  const [row] = await sql<SyncStatus[]>`
+    select r.source, r.status, r.message,
+           extract(epoch from now() - coalesce(r.finished_at, r.started_at))::int as seconds_ago,
+           extract(epoch from now() - s.finished_at)::int as last_success_seconds_ago,
+           s.source as last_success_source
+      from (select * from sync_runs order by started_at desc limit 1) r
+      left join lateral (
+        select finished_at, source from sync_runs where status = 'success' order by finished_at desc limit 1
+      ) s on true
+  `;
+  return row ?? null;
 }
