@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
 
@@ -13,7 +14,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Aviobiļešu rezervācija",
+  title: { default: "VL Air · Aviobiļešu rezervācija", template: "%s · VL Air" },
   description: "Lidojumu meklēšana un sēdvietu rezervācija",
 };
 
@@ -23,7 +24,19 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
       lang="lv"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col bg-zinc-50 text-zinc-900">{children}</body>
+      <body className="flex min-h-full flex-col bg-zinc-50 text-zinc-900">
+        <header className="border-b border-zinc-200 bg-white">
+          <nav className="mx-auto flex h-14 w-full max-w-3xl items-center justify-between px-4 sm:px-6">
+            <Link href="/" className="font-semibold tracking-tight">
+              VL<span className="text-sky-700"> Air</span>
+            </Link>
+            <Link href="/bookings" className="text-sm font-medium text-zinc-600 hover:text-zinc-900">
+              Mana rezervācija
+            </Link>
+          </nav>
+        </header>
+        {children}
+      </body>
     </html>
   );
 }
