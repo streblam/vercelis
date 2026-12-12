@@ -73,6 +73,10 @@ create table if not exists routes (
   check (origin <> destination)
 );
 
+-- Ja reiss importēts no reāliem datiem: kura reāla reisa numurs un aviokompānija bija pamatā
+-- (tikai atsaucei; lapā netiek rādīts).
+alter table routes add column if not exists source_ref text;
+
 -- Laika tabula: kurās nedēļas dienās un cikos reiss lido, un ar kuru lidmašīnu.
 create table if not exists schedules (
   id              serial primary key,
