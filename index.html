@@ -1,0 +1,134 @@
+
+<!DOCTYPE html>
+<html lang="lv">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Next.js + Vercel Demo</title>
+  <style>
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: Arial, sans-serif;
+      background: #080808;
+      color: #fff;
+      min-height: 100vh;
+      display: grid;
+      place-items: center;
+    }
+
+    main {
+      width: min(90%, 700px);
+      text-align: center;
+      padding: 50px 20px;
+    }
+
+    .tag {
+      color: #aaa;
+      border: 1px solid #333;
+      border-radius: 30px;
+      padding: 9px 16px;
+      display: inline-block;
+      font-size: 13px;
+    }
+
+    h1 {
+      font-size: clamp(42px, 8vw, 76px);
+      letter-spacing: -4px;
+      margin: 30px 0 15px;
+    }
+
+    h1 span { color: #888; }
+
+    p {
+      color: #999;
+      line-height: 1.7;
+    }
+
+    .button {
+      display: inline-block;
+      margin-top: 25px;
+      padding: 15px 25px;
+      background: white;
+      color: black;
+      border-radius: 8px;
+      border: 0;
+      cursor: pointer;
+      font-size: 15px;
+    }
+
+    .button:hover { background: #ccc; }
+
+    .cards {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 12px;
+      margin-top: 65px;
+    }
+
+    .card {
+      border: 1px solid #292929;
+      border-radius: 12px;
+      padding: 24px 10px;
+      background: #111;
+    }
+
+    .card h3 { font-size: 15px; }
+    .card small { color: #888; }
+
+    #message {
+      margin-top: 20px;
+      color: #8ee6a0;
+      min-height: 24px;
+    }
+
+    @media (max-width: 500px) {
+      .cards { grid-template-columns: 1fr; }
+      h1 { letter-spacing: -2px; }
+    }
+  </style>
+</head>
+<body>
+
+  <main>
+    <div class="tag">● LIVE DEMO — RUNNING LOCALLY</div>
+
+    <h1>Build.<br><span>Deploy. Scale.</span></h1>
+
+    <p>
+      Next.js ļauj veidot modernas tīmekļa lietotnes.
+      Vercel ļauj tās publicēt internetā.
+    </p>
+
+    <button class="button" onclick="deploy()">
+      Simulēt deploy →
+    </button>
+
+    <div id="message"></div>
+
+    <div class="cards">
+      <div class="card">
+        <h3>Next.js</h3>
+        <small>Framework</small>
+      </div>
+      <div class="card">
+        <h3>GitHub</h3>
+        <small>Source code</small>
+      </div>
+      <div class="card">
+        <h3>Vercel</h3>
+        <small>Deployment</small>
+      </div>
+    </div>
+  </main>
+
+  <script>
+    function deploy() {
+      const message = document.getElementById("message");
+      message.textContent = "✓ Demo deployment successful!";
+    }
+  </script>
+
+</body>
+</html>
